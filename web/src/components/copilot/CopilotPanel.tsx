@@ -62,6 +62,8 @@ import { CopilotTurnList, INSUFFICIENT_CREDITS } from './CopilotTimeline';
 
 export interface CopilotPanelProps {
   open: boolean;
+  docked?: boolean;
+  onToggleDock?: () => void;
   workspaceId: string;
   workspaceName: string;
   userId: string;
@@ -153,6 +155,8 @@ function isCreditError(code?: string, status?: number, msg?: string): boolean {
 
 export const CopilotPanel: React.FC<CopilotPanelProps> = ({
   open,
+  docked = false,
+  onToggleDock,
   workspaceId,
   workspaceName,
   userId,
@@ -676,7 +680,8 @@ export const CopilotPanel: React.FC<CopilotPanelProps> = ({
         sessions={headerSessions}
         activeSessionId={session.id}
         streaming={busy}
-        hideDockToggle
+        docked={docked}
+        hideDockToggle={!onToggleDock}
         showSettings={!managed}
         settingsOpen={settingsOpen}
         needsSetup={!managed && !(byok?.isEnabled && byok.modelName)}
@@ -685,6 +690,7 @@ export const CopilotPanel: React.FC<CopilotPanelProps> = ({
         onRenameSession={(id, title) => updateBucket((b) => renameSession(b, id, title))}
         onDeleteSession={(id) => updateBucket((b) => deleteSession(b, id))}
         onClearMessages={() => updateBucket((b) => clearSession(b, session.id))}
+        onToggleDock={onToggleDock}
         onToggleSettings={() => setSettingsOpen((v) => !v)}
         onClose={onClose}
       />

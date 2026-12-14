@@ -1597,25 +1597,24 @@ const TaskAppInner: React.FC<InnerProps> = ({
             </AdaptiveSheet>
           )}
 
+          {/* Unified Tokeny AI Workspace inside tg-stage flex track (supports floating + right-docked resizable sidebar!) */}
+          <AICopilotWorkspace
+            open={aiOpen}
+            onOpenChange={setAiOpen}
+            workspaceId={workspace.id}
+            workspaceName={workspace.name}
+            userId={boot.user?.id || 'local'}
+            spaceKind={space}
+            managed={Boolean(boot.managedAiOnly || boot.mode === 'cloud')}
+            currentView={module === 'tasks' ? view : module}
+            selectedTask={detailTask}
+            quota={quota}
+            onRefreshQuota={onRefreshQuota}
+            onApplied={() => void store.reload()}
+            onToast={onToast}
+          />
         </div>
       </AdaptiveNavigationShell>
-
-      {/* Unified Tokeny AI Floating Workspace (1:1 aligned with DiagramForge, PhaseGrid & LumaGrid) */}
-      <AICopilotWorkspace
-        open={aiOpen}
-        onOpenChange={setAiOpen}
-        workspaceId={workspace.id}
-        workspaceName={workspace.name}
-        userId={boot.user?.id || 'local'}
-        spaceKind={space}
-        managed={Boolean(boot.managedAiOnly || boot.mode === 'cloud')}
-        currentView={module === 'tasks' ? view : module}
-        selectedTask={detailTask}
-        quota={quota}
-        onRefreshQuota={onRefreshQuota}
-        onApplied={() => void store.reload()}
-        onToast={onToast}
-      />
 
       {/* Quick-Add AdaptiveSheet (triggered by Sidebar / Rail / Mobile FAB "+ 新建任务") */}
       <AdaptiveSheet
