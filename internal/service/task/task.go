@@ -462,6 +462,12 @@ func (s *Service) UpdateList(ctx context.Context, rc reqctx.RequestContext, list
 				arcInt = 1
 			}
 			_, _ = ex.ExecContext(txCtx, `UPDATE tkg_lists SET is_archived = ?, updated_at_ms = ? WHERE tenant_id = ? AND workspace_id = ? AND id = ?`, arcInt, nowMs, rc.TenantID, rc.WorkspaceID, listID)
+			if *isArchived {
+				_, _ = ex.ExecContext(txCtx,
+					`UPDATE tkg_tasks SET status = 'cancelled', updated_at_ms = ?
+					 WHERE tenant_id = ? AND workspace_id = ? AND list_id = ? AND status NOT IN ('done', 'cancelled')`,
+					nowMs, rc.TenantID, rc.WorkspaceID, listID)
+			}
 		}
 		return nil
 	})
@@ -471,10 +477,13 @@ func (s *Service) UpdateList(ctx context.Context, rc reqctx.RequestContext, list
 	lists, _ := s.ListLists(ctx, rc)
 	for i := range lists {
 		if lists[i].ID == listID {
+			s.publishEvent(rc, vis, ownerID, "tkg.list.updated", lists[i], nil)
 			return &lists[i], nil
 		}
 	}
-	return &ListDTO{ID: listID, WorkspaceID: rc.WorkspaceID, Visibility: vis, OwnerUserID: ownerID, IsArchived: true}, nil
+	res := &ListDTO{ID: listID, WorkspaceID: rc.WorkspaceID, Visibility: vis, OwnerUserID: ownerID, IsArchived: true}
+	s.publishEvent(rc, vis, ownerID, "tkg.list.updated", res, nil)
+	return res, nil
 }
 
 type CreateTaskInput struct {

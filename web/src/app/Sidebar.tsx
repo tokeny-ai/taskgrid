@@ -292,6 +292,18 @@ export const SidebarExtras: React.FC<SidebarExtrasProps> = ({
   const [newName, setNewName] = useState('');
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
+  const renameInputRef = React.useRef<HTMLInputElement | null>(null);
+  const renameOpenedAtRef = React.useRef(0);
+
+  React.useEffect(() => {
+    if (!renaming) return;
+    renameOpenedAtRef.current = performance.now();
+    const t = window.setTimeout(() => {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    }, 30);
+    return () => window.clearTimeout(t);
+  }, [renaming]);
   const [dropOver, setDropOver] = useState<string | null>(null);
   const [tagsExpanded, setTagsExpanded] = useState(true);
   const [archiveExpanded, setArchiveExpanded] = useState(false);
@@ -339,21 +351,41 @@ export const SidebarExtras: React.FC<SidebarExtrasProps> = ({
   const renderList = (l: ListItem) => {
     const key: ViewKey = `list:${l.id}`;
     if (renaming === l.id) {
+      const commitRename = () => {
+        const next = renameText.trim();
+        if (next && next !== l.name) onRenameList(l, next);
+        setRenaming(null);
+      };
       return (
         <div key={l.id} className="py-0.5">
           <input
+            ref={renameInputRef}
+            data-testid="sidebar-list-rename-input"
             className="tg-inline-input"
             autoFocus
             value={renameText}
+            maxLength={60}
             onChange={(e) => setRenameText(e.target.value)}
             onBlur={() => {
-              if (renameText.trim() && renameText.trim() !== l.name) onRenameList(l, renameText.trim());
-              setRenaming(null);
+              if (performance.now() - renameOpenedAtRef.current < 160) {
+                window.setTimeout(() => {
+                  renameInputRef.current?.focus();
+                  renameInputRef.current?.select();
+                }, 0);
+                return;
+              }
+              commitRename();
             }}
             onKeyDown={(e) => {
               if (isImeComposing(e)) return;
-              if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-              if (e.key === 'Escape') setRenaming(null);
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitRename();
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setRenaming(null);
+              }
             }}
           />
         </div>
@@ -407,12 +439,12 @@ export const SidebarExtras: React.FC<SidebarExtrasProps> = ({
         </span>
         <span className="tg-nav-label">{l.name}</span>
         <span className="tg-nav-count">{counts[key] || ''}</span>
-        <span className="tg-nav-more" onClick={(e) => e.stopPropagation()}>
+        <span className="tg-nav-more" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
           <DropdownMenu
             align="end"
             items={listMenuItems}
             trigger={
-              <span className="tg-icon-btn sm" role="button" aria-label="列表操作">
+              <span className="tg-icon-btn sm" role="button" tabIndex={0} aria-label="列表操作">
                 <MoreHorizontal size={14} />
               </span>
             }
