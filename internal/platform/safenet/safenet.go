@@ -18,11 +18,12 @@ import (
 
 // Config controls dual-mode SSRF protection (D01 v1.1.0 §6.2).
 type Config struct {
-	CloudStrictHTTPS    bool
-	AllowedPorts        []int    // Defaults to [443, 8443] when CloudStrictHTTPS is true
-	AllowedHostPorts    []string // Explicit host:port allowlist ONLY for local/intranet PhaseGridBridge
-	Timeout             time.Duration
-	MaxResponseBodyByte int64
+	CloudStrictHTTPS      bool
+	AllowPrivateEndpoints bool     // Standalone/Enterprise BYOK (e.g. local Ollama); still blocks cloud metadata ranges
+	AllowedPorts          []int    // Defaults to [443, 8443] when CloudStrictHTTPS is true
+	AllowedHostPorts      []string // Explicit host:port allowlist ONLY for local/intranet PhaseGridBridge
+	Timeout               time.Duration
+	MaxResponseBodyByte   int64
 }
 
 var (
@@ -103,6 +104,9 @@ func isIPAllowed(addr netip.Addr, allowPrivate bool) error {
 func hostPortExplicitlyAllowed(hostPort string, cfg Config) bool {
 	if cfg.CloudStrictHTTPS {
 		return false
+	}
+	if cfg.AllowPrivateEndpoints {
+		return true
 	}
 	hp := strings.ToLower(strings.TrimSpace(hostPort))
 	for _, allowed := range cfg.AllowedHostPorts {

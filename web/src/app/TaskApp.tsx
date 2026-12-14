@@ -55,7 +55,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError, scopedStorageKey } from '../api';
-import { AIPanel } from '../components/AIPanel';
+import { AICopilotWorkspace } from '../components/copilot/AICopilotWorkspace';
 import {
   TokenyAppSwitcher,
   TokenyCreditsPill,
@@ -1567,74 +1567,25 @@ const TaskAppInner: React.FC<InnerProps> = ({
             </AdaptiveSheet>
           )}
 
-          {/* Wide desktop (>= 1280px): Docked 380px AI Panel */}
-          {aiOpen && isWideScreen && (
-            <div className="tg-ai-drawer">
-              <AIPanel
-                workspaceId={workspace.id}
-                spaceKind={space}
-                selectedTask={detailTask}
-                quota={quota}
-                onRefreshQuota={onRefreshQuota}
-                onApplied={() => void store.reload()}
-                onClose={() => setAiOpen(false)}
-                onToast={onToast}
-              />
-            </div>
-          )}
-
-          {/* Medium / Narrow Desktop (600-1279px): Container-scoped AI Drawer */}
-          {!isWideScreen && !isCompact && (
-            <Drawer
-              open={aiOpen}
-              onClose={() => setAiOpen(false)}
-              side="right"
-              size="md"
-              contained
-              title="Tokeny AI 助手"
-              bodyClassName="p-0 overflow-hidden flex flex-col"
-              testId="ai-contained-drawer"
-            >
-              <AIPanel
-                hideHeader
-                workspaceId={workspace.id}
-                spaceKind={space}
-                selectedTask={detailTask}
-                quota={quota}
-                onRefreshQuota={onRefreshQuota}
-                onApplied={() => void store.reload()}
-                onClose={() => setAiOpen(false)}
-                onToast={onToast}
-              />
-            </Drawer>
-          )}
-
-          {/* Compact Mobile (< 600px): Full-height Swipeable AI BottomSheet */}
-          {isCompact && (
-            <AdaptiveSheet
-              open={aiOpen}
-              onOpenChange={setAiOpen}
-              presentation="sheet"
-              height="full"
-              title="Tokeny AI 助手"
-              bodyClassName="p-0 overflow-hidden flex flex-col"
-              testId="ai-mobile-sheet"
-            >
-              <AIPanel
-                hideHeader
-                workspaceId={workspace.id}
-                spaceKind={space}
-                selectedTask={detailTask}
-                quota={quota}
-                onRefreshQuota={onRefreshQuota}
-                onApplied={() => void store.reload()}
-                onClose={() => setAiOpen(false)}
-                onToast={onToast}
-              />
-            </AdaptiveSheet>
-          )}
         </div>
       </AdaptiveNavigationShell>
+
+      {/* Unified Tokeny AI Floating Workspace (1:1 aligned with DiagramForge, PhaseGrid & LumaGrid) */}
+      <AICopilotWorkspace
+        open={aiOpen}
+        onOpenChange={setAiOpen}
+        workspaceId={workspace.id}
+        workspaceName={workspace.name}
+        userId={boot.user?.id || 'local'}
+        spaceKind={space}
+        managed={Boolean(boot.managedAiOnly || boot.mode === 'cloud')}
+        currentView={module === 'tasks' ? view : module}
+        selectedTask={detailTask}
+        quota={quota}
+        onRefreshQuota={onRefreshQuota}
+        onApplied={() => void store.reload()}
+        onToast={onToast}
+      />
 
       {/* Quick-Add AdaptiveSheet (triggered by Sidebar / Rail / Mobile FAB "+ 新建任务") */}
       <AdaptiveSheet

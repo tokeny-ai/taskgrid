@@ -224,24 +224,63 @@ export interface SOPTemplate {
   }[];
 }
 
+export interface AIModelInfo {
+  id: string;
+  ownedBy?: string;
+  vision?: boolean;
+  thinking?: boolean;
+  contextWindow?: number;
+}
+
 export interface AIQuotaSnapshot {
   engineMode: 'managed' | 'byok_llm' | 'deterministic_local';
   authenticated: boolean;
   availablePoints: number | null;
+  totalAvailablePoints?: number | null;
+  pointsBalance?: number | null;
+  subscriptionAvailablePoints?: number | null;
   pointsPerCredit: number;
   models: string[];
+  modelCatalog?: AIModelInfo[];
   defaultModel: string;
   rechargeUrl: string;
 }
 
+export interface AgentChatRequest {
+  prompt: string;
+  history?: { role: 'user' | 'assistant'; content: string }[];
+  images?: string[];
+  model?: string;
+  modelVision?: boolean;
+  contextWindow?: number;
+  visibilityScope?: Visibility;
+  selectedTaskId?: string;
+  currentView?: string;
+}
+
 export type AIWorkflowKind = 'chaos_extract' | 'auto_timebox' | 'micro_breakdown' | 'eod_reconcile';
+
+export type AIProposalActionType =
+  | 'create_task'
+  | 'update_task'
+  | 'add_checklists'
+  | 'create_timeblock'
+  | 'create_list'
+  | 'create_sticky_note'
+  | 'update_linked_progress';
 
 export interface AIProposalItem {
   itemIndex: number;
-  actionType?: 'create_task' | 'update_linked_progress';
+  actionType?: AIProposalActionType;
   title: string;
   priority: TaskPriority;
   estimateMin: number;
+  status?: TaskStatus;
+  progressPct?: number | null;
+  blockedReason?: string;
+  notesMd?: string;
+  planDayYmd?: number;
+  tags?: string[];
   dueAtMs?: number | null;
   assigneeUserId?: string | null;
   visibility?: Visibility;
@@ -251,6 +290,9 @@ export interface AIProposalItem {
   dayYmd?: number;
   startTick?: number;
   endTick?: number;
+  listKind?: 'personal' | 'team';
+  colorHex?: string;
+  content?: string;
   defaultChecked?: boolean;
 }
 

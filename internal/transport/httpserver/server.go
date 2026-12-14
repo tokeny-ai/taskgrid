@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"mime"
@@ -12,6 +13,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"taskgrid/internal/domain/sched"
@@ -1100,6 +1102,73 @@ func (s *Server) registerRoutes() {
 	}
 	s.mux.HandleFunc("GET /api/v1/ai/quota", handleQuota)
 	s.mux.HandleFunc("GET /api/v1/ai/credits-and-models", handleQuota)
+
+	// ReAct Agent SSE streaming endpoint (aligned 1:1 with DiagramForge & PhaseGrid)
+	s.mux.HandleFunc("POST /api/v1/workspaces/{workspaceId}/ai/agent", s.withWorkspace("ai:invoke", func(w http.ResponseWriter, r *http.Request, rc reqctx.RequestContext) {
+		s.gov.Metrics().AIRequestsTotal.Add(1)
+		var body ai.AgentRequest
+		if err := decodeJSONBody(r, &body, 14<<20); err != nil {
+			errs.WriteError(w, r, err)
+			return
+		}
+		run, err := s.ai.PrepareAgent(r.Context(), rc, body)
+		if err != nil {
+			errs.WriteError(w, r, err)
+			return
+		}
+
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+
+		flusher, _ := w.(http.Flusher)
+		var writeMu sync.Mutex
+		writeSSE := func(event string, payload any) {
+			b, mErr := json.Marshal(payload)
+			if mErr != nil {
+				return
+			}
+			writeMu.Lock()
+			defer writeMu.Unlock()
+			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+
+		pingDone := make(chan struct{})
+		go func() {
+			ticker := time.NewTicker(15 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-pingDone:
+					return
+				case <-r.Context().Done():
+					return
+				case <-ticker.C:
+					writeMu.Lock()
+					_, _ = fmt.Fprint(w, ": ping\n\n")
+					if flusher != nil {
+						flusher.Flush()
+					}
+					writeMu.Unlock()
+				}
+			}
+		}()
+
+		_, runErr := run.Run(r.Context(), writeSSE)
+		close(pingDone)
+		if runErr != nil {
+			if ai.IsInsufficientCreditsError(runErr) {
+				s.gov.Metrics().AI402Total.Add(1)
+			}
+			writeSSE("ai.error", run.ErrorEvent(runErr))
+		}
+	}))
 
 	registerAIWorkflow := func(endpoint, kind string) {
 		s.mux.HandleFunc("POST /api/v1/workspaces/{workspaceId}/ai/"+endpoint, s.withWorkspace("ai:invoke", func(w http.ResponseWriter, r *http.Request, rc reqctx.RequestContext) {

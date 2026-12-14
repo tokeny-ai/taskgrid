@@ -7,9 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"taskgrid/internal/domain/sched"
@@ -33,16 +36,17 @@ var (
 )
 
 type QuotaSnapshotDTO struct {
-	EngineMode                  string   `json:"engineMode"` // managed | byok_llm | deterministic_local
-	Authenticated               bool     `json:"authenticated"`
-	AvailablePoints             *int64   `json:"availablePoints"`
-	TotalAvailablePoints        *int64   `json:"totalAvailablePoints,omitempty"`
-	PointsBalance               *int64   `json:"pointsBalance,omitempty"`
-	SubscriptionAvailablePoints *int64   `json:"subscriptionAvailablePoints,omitempty"`
-	PointsPerCredit             int64    `json:"pointsPerCredit"`
-	Models                      []string `json:"models"`
-	DefaultModel                string   `json:"defaultModel"`
-	RechargeURL                 string   `json:"rechargeUrl"`
+	EngineMode                  string         `json:"engineMode"` // managed | byok_llm | deterministic_local
+	Authenticated               bool           `json:"authenticated"`
+	AvailablePoints             *int64         `json:"availablePoints"`
+	TotalAvailablePoints        *int64         `json:"totalAvailablePoints,omitempty"`
+	PointsBalance               *int64         `json:"pointsBalance,omitempty"`
+	SubscriptionAvailablePoints *int64         `json:"subscriptionAvailablePoints,omitempty"`
+	PointsPerCredit             int64          `json:"pointsPerCredit"`
+	Models                      []string       `json:"models"`
+	ModelCatalog                []ModelInfoDTO `json:"modelCatalog,omitempty"`
+	DefaultModel                string         `json:"defaultModel"`
+	RechargeURL                 string         `json:"rechargeUrl"`
 }
 
 type ProposalItemDTO struct {
@@ -51,6 +55,12 @@ type ProposalItemDTO struct {
 	Title          string   `json:"title"`
 	Priority       string   `json:"priority"`
 	EstimateMin    int      `json:"estimateMin"`
+	Status         string   `json:"status,omitempty"`
+	ProgressPct    *int     `json:"progressPct,omitempty"`
+	BlockedReason  string   `json:"blockedReason,omitempty"`
+	NotesMD        string   `json:"notesMd,omitempty"`
+	PlanDayYMD     int      `json:"planDayYmd,omitempty"`
+	Tags           []string `json:"tags,omitempty"`
 	Visibility     string   `json:"visibility,omitempty"`
 	TargetListID   *string  `json:"targetListId,omitempty"`
 	LinkedTaskID   *string  `json:"linkedTaskId,omitempty"`
@@ -58,6 +68,9 @@ type ProposalItemDTO struct {
 	DayYMD         int      `json:"dayYmd,omitempty"`
 	StartTick      int16    `json:"startTick,omitempty"`
 	EndTick        int16    `json:"endTick,omitempty"`
+	ListKind       string   `json:"listKind,omitempty"`
+	ColorHex       string   `json:"colorHex,omitempty"`
+	Content        string   `json:"content,omitempty"`
 	DefaultChecked bool     `json:"defaultChecked"`
 }
 
@@ -75,23 +88,45 @@ type ProposalDTO struct {
 }
 
 type Service struct {
-	cfg      config.Config
-	db       *db.DB
-	keyRing  *crypto.KeyRing
-	auth     ports.Authenticator
-	audit    ports.AuditLogger
-	tasks    *task.Service
-	focus    *focus.Service
-	gwClient *http.Client
-	imgSem   chan struct{} // Bounded concurrency semaphore (<= 3) for multipart screenshot extraction (D06 §6)
+	cfg                 config.Config
+	db                  *db.DB
+	keyRing             *crypto.KeyRing
+	auth                ports.Authenticator
+	audit               ports.AuditLogger
+	tasks               *task.Service
+	focus               *focus.Service
+	gwClient            *http.Client
+	streamManagedClient *http.Client
+	streamBYOKClient    *http.Client
+	imgSem              chan struct{} // Bounded concurrency semaphore (<= 3) for multipart screenshot extraction (D06 §6)
 }
 
 func NewService(cfg config.Config, database *db.DB, kr *crypto.KeyRing, auth ports.Authenticator, audit ports.AuditLogger, taskSvc *task.Service, focusSvc *focus.Service) *Service {
+	gwCfg := safenet.Config{CloudStrictHTTPS: cfg.Mode == config.ModeCloud, Timeout: 35 * time.Second}
+	if cfg.Mode != config.ModeCloud {
+		if u, err := url.Parse(cfg.SSOServerURL); err == nil && u.Host != "" {
+			gwCfg.AllowedHostPorts = append(gwCfg.AllowedHostPorts, u.Host)
+		}
+	}
+	byokCfg := safenet.Config{
+		CloudStrictHTTPS:      cfg.Mode == config.ModeCloud,
+		AllowPrivateEndpoints: cfg.Mode != config.ModeCloud,
+		AllowedHostPorts:      gwCfg.AllowedHostPorts,
+	}
 	return &Service{
 		cfg: cfg, db: database, keyRing: kr, auth: auth, audit: audit, tasks: taskSvc, focus: focusSvc,
-		gwClient: safenet.NewSafeHTTPClient(safenet.Config{CloudStrictHTTPS: false, Timeout: 35 * time.Second}),
-		imgSem:   make(chan struct{}, 3),
+		gwClient:            safenet.NewSafeHTTPClient(gwCfg),
+		streamManagedClient: newStreamClient(gwCfg),
+		streamBYOKClient:    newStreamClient(byokCfg),
+		imgSem:              make(chan struct{}, 3),
 	}
+}
+
+func (s *Service) defaultManagedModel() string {
+	if m := strings.TrimSpace(s.cfg.DefaultAIModel); m != "" {
+		return m
+	}
+	return "deepseek-chat"
 }
 
 func normalizeOpenAIBaseURL(raw string) string {
@@ -105,28 +140,337 @@ func normalizeOpenAIBaseURL(raw string) string {
 	return b
 }
 
-// QueryQuota returns BYOK model status or local deterministic engine info in Community Edition.
+var nonChatModelRe = regexp.MustCompile(`(?i)(embed|rerank|whisper|tts|dall-e|moderation|audio|image-gen|flux)`)
+
+// QueryQuota serves BOTH /api/v1/ai/quota and /api/v1/ai/credits-and-models (always returning 32px pill payload!).
 func (s *Service) QueryQuota(ctx context.Context, rc reqctx.RequestContext, workspaceID string) (*QuotaSnapshotDTO, error) {
+	rechargeURL := strings.TrimRight(s.cfg.SSOWebURL, "/") + "/membership"
+	defModel := s.defaultManagedModel()
+	if s.cfg.Mode == config.ModeCloud || s.cfg.ManagedAIOnly {
+		cred, err := s.auth.ResolveTokenyGatewayCredential(ctx, rc.TenantID, rc.ActorID)
+		if err != nil {
+			return &QuotaSnapshotDTO{
+				EngineMode: "managed", Authenticated: false, AvailablePoints: nil, PointsPerCredit: 100,
+				Models: []string{defModel}, DefaultModel: defModel, RechargeURL: rechargeURL,
+			}, nil
+		}
+		qCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		var (
+			wg      sync.WaitGroup
+			balInfo tokenyBalanceResult
+			models  []string
+			catalog []ModelInfoDTO
+		)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			balInfo = s.fetchTokenyBalance(qCtx, cred)
+		}()
+		go func() {
+			defer wg.Done()
+			models, catalog = s.fetchTokenyModelCatalog(qCtx, cred)
+		}()
+		wg.Wait()
+		if len(models) == 0 {
+			models = []string{defModel}
+			vis := modelAcceptsImages(nil, defModel)
+			th := modelSupportsThinking(defModel)
+			catalog = []ModelInfoDTO{{ID: defModel, Vision: &vis, Thinking: &th, ContextWindow: modelContextWindow(0, defModel)}}
+		} else {
+			foundDef := false
+			for _, m := range models {
+				if m == defModel {
+					foundDef = true
+					break
+				}
+			}
+			if !foundDef {
+				defModel = models[0]
+			}
+		}
+		ppc := balInfo.pointsPerCredit
+		if ppc <= 0 {
+			ppc = 100
+		}
+		return &QuotaSnapshotDTO{
+			EngineMode:                  "managed",
+			Authenticated:               true,
+			AvailablePoints:             balInfo.totalAvailable,
+			TotalAvailablePoints:        balInfo.totalAvailable,
+			PointsBalance:               balInfo.pointsBalance,
+			SubscriptionAvailablePoints: balInfo.subAvailable,
+			PointsPerCredit:             ppc,
+			Models:                      models,
+			ModelCatalog:                catalog,
+			DefaultModel:                defModel,
+			RechargeURL:                 cred.RechargeURL,
+		}, nil
+	}
+
+	// Standalone / enterprise BYOK engine
 	if workspaceID != "" {
 		var modelName string
 		var enabled int
 		if err := s.db.ReadExec(ctx).QueryRowContext(ctx,
 			`SELECT model_name, is_enabled FROM tkg_ai_settings WHERE tenant_id = ? AND workspace_id = ?`, rc.TenantID, workspaceID,
 		).Scan(&modelName, &enabled); err == nil && enabled == 1 && strings.TrimSpace(modelName) != "" {
+			mn := strings.TrimSpace(modelName)
+			vis := modelAcceptsImages(nil, mn)
+			th := modelSupportsThinking(mn)
 			return &QuotaSnapshotDTO{
 				EngineMode: "byok_llm", Authenticated: true, AvailablePoints: nil, PointsPerCredit: 100,
-				Models: []string{strings.TrimSpace(modelName), "事格本地智能助手"}, DefaultModel: strings.TrimSpace(modelName), RechargeURL: "",
+				Models: []string{mn}, ModelCatalog: []ModelInfoDTO{{ID: mn, OwnedBy: "BYOK", Vision: &vis, Thinking: &th, ContextWindow: modelContextWindow(0, mn)}},
+				DefaultModel: mn, RechargeURL: "",
 			}, nil
 		}
 	}
 	return &QuotaSnapshotDTO{
 		EngineMode: "deterministic_local", Authenticated: true, AvailablePoints: nil, PointsPerCredit: 100,
-		Models: []string{"事格本地智能助手"}, DefaultModel: "事格本地智能助手", RechargeURL: "",
+		Models: []string{}, ModelCatalog: []ModelInfoDTO{}, DefaultModel: "", RechargeURL: "",
 	}, nil
 }
 
-// callManagedOrBYOKLLM calls the workspace's configured OpenAI-compatible BYOK endpoint when enabled, or falls back to local deterministic engine.
+type tokenyBalanceResult struct {
+	totalAvailable  *int64
+	pointsBalance   *int64
+	subAvailable    *int64
+	pointsPerCredit int64
+}
+
+func (s *Service) fetchTokenyBalance(ctx context.Context, cred *ports.TokenyGatewayCred) tokenyBalanceResult {
+	base := normalizeOpenAIBaseURL(cred.GatewayBaseURL)
+	if base == "" {
+		return tokenyBalanceResult{pointsPerCredit: 100}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/account/balance", nil)
+	if err != nil {
+		return tokenyBalanceResult{pointsPerCredit: 100}
+	}
+	req.Header.Set("Authorization", "Bearer "+cred.APIKey)
+	req.Header.Set("Accept", "application/json")
+	resp, err := s.gwClient.Do(req)
+	if err != nil {
+		return tokenyBalanceResult{pointsPerCredit: 100}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return tokenyBalanceResult{pointsPerCredit: 100}
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 128<<10))
+	type balBody struct {
+		TotalAvailablePoints        *float64 `json:"totalAvailablePoints"`
+		PointsBalance               *float64 `json:"pointsBalance"`
+		SubscriptionAvailablePoints *float64 `json:"subscriptionAvailablePoints"`
+		PointsPerCredit             float64  `json:"pointsPerCredit"`
+		AvailablePoints             *float64 `json:"available_points"`
+		Points                      *float64 `json:"points"`
+		Balance                     *float64 `json:"balance"`
+	}
+	var b balBody
+	_ = json.Unmarshal(raw, &b)
+	if b.TotalAvailablePoints == nil && b.PointsBalance == nil && b.AvailablePoints == nil {
+		var env struct {
+			Data balBody `json:"data"`
+		}
+		if json.Unmarshal(raw, &env) == nil {
+			b = env.Data
+		}
+	}
+	toInt64Ptr := func(f *float64) *int64 {
+		if f == nil || math.IsNaN(*f) || math.IsInf(*f, 0) {
+			return nil
+		}
+		v := int64(math.Round(*f))
+		return &v
+	}
+	res := tokenyBalanceResult{
+		totalAvailable:  toInt64Ptr(b.TotalAvailablePoints),
+		pointsBalance:   toInt64Ptr(b.PointsBalance),
+		subAvailable:    toInt64Ptr(b.SubscriptionAvailablePoints),
+		pointsPerCredit: int64(math.Round(b.PointsPerCredit)),
+	}
+	if res.pointsPerCredit <= 0 {
+		res.pointsPerCredit = 100
+	}
+	if res.totalAvailable == nil {
+		if res.pointsBalance != nil {
+			res.totalAvailable = res.pointsBalance
+		} else if b.AvailablePoints != nil {
+			res.totalAvailable = toInt64Ptr(b.AvailablePoints)
+		} else if b.Points != nil {
+			res.totalAvailable = toInt64Ptr(b.Points)
+		} else if b.Balance != nil {
+			res.totalAvailable = toInt64Ptr(b.Balance)
+		}
+	}
+	return res
+}
+
+func (s *Service) fetchTokenyModelCatalog(ctx context.Context, cred *ports.TokenyGatewayCred) ([]string, []ModelInfoDTO) {
+	base := normalizeOpenAIBaseURL(cred.GatewayBaseURL)
+	if base == "" {
+		return nil, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
+	if err != nil {
+		return nil, nil
+	}
+	req.Header.Set("Authorization", "Bearer "+cred.APIKey)
+	req.Header.Set("Accept", "application/json")
+	resp, err := s.gwClient.Do(req)
+	if err != nil {
+		return nil, nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, nil
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	var list struct {
+		Data []struct {
+			ID            string `json:"id"`
+			OwnedBy       string `json:"owned_by"`
+			Vision        *bool  `json:"vision"`
+			Thinking      *bool  `json:"thinking"`
+			ContextWindow int    `json:"context_window"`
+			MaxContext    int    `json:"maxContext"`
+			Capabilities  *struct {
+				InputImage *bool `json:"input_image"`
+				Thinking   *bool `json:"thinking"`
+			} `json:"capabilities"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &list) != nil {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	ids := make([]string, 0, len(list.Data))
+	catalog := make([]ModelInfoDTO, 0, len(list.Data))
+	for _, m := range list.Data {
+		mid := strings.TrimSpace(m.ID)
+		if mid == "" || seen[mid] || nonChatModelRe.MatchString(mid) {
+			continue
+		}
+		seen[mid] = true
+		ids = append(ids, mid)
+		var vis *bool
+		if m.Vision != nil {
+			v := *m.Vision
+			vis = &v
+		} else if m.Capabilities != nil && m.Capabilities.InputImage != nil {
+			v := *m.Capabilities.InputImage
+			vis = &v
+		} else {
+			v := modelAcceptsImages(nil, mid)
+			vis = &v
+		}
+		var th *bool
+		if m.Thinking != nil {
+			v := *m.Thinking
+			th = &v
+		} else if m.Capabilities != nil && m.Capabilities.Thinking != nil {
+			v := *m.Capabilities.Thinking
+			th = &v
+		} else {
+			v := modelSupportsThinking(mid)
+			th = &v
+		}
+		cw := m.ContextWindow
+		if cw <= 0 {
+			cw = m.MaxContext
+		}
+		if cw <= 0 {
+			cw = modelContextWindow(0, mid)
+		}
+		catalog = append(catalog, ModelInfoDTO{
+			ID:            mid,
+			OwnedBy:       strings.TrimSpace(m.OwnedBy),
+			Vision:        vis,
+			Thinking:      th,
+			ContextWindow: cw,
+		})
+		if len(ids) >= 30 {
+			break
+		}
+	}
+	return ids, catalog
+}
+
+// callManagedOrBYOKLLM calls Tokeny Managed Credits Gateway (with ZERO-SWALLOW HTTP 402 passthrough!) or BYOK if configured.
 func (s *Service) callManagedOrBYOKLLM(ctx context.Context, rc reqctx.RequestContext, requestedModel, systemPrompt, userPrompt string, imagesBase64 []string) (reply string, modelUsed string, consumed int64, usedRemote bool, err error) {
+	sendChat := func(baseURL, apiKey, model, rechargeURL string, isManaged bool) (string, string, int64, bool, error) {
+		endpoint := normalizeOpenAIBaseURL(baseURL) + "/chat/completions"
+		var userContent any = userPrompt
+		if len(imagesBase64) > 0 {
+			parts := []map[string]any{{"type": "text", "text": userPrompt}}
+			for _, img := range imagesBase64 {
+				parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": img}})
+			}
+			userContent = parts
+		}
+		reqBody, _ := json.Marshal(map[string]any{
+			"model": model,
+			"messages": []map[string]any{
+				{"role": "system", "content": systemPrompt},
+				{"role": "user", "content": userContent},
+			},
+			"temperature": 0.2,
+		})
+		httpReq, rerr := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBody))
+		if rerr != nil {
+			return "", "", 0, false, errs.New(500, "TKG_AI_UPSTREAM_ERROR", "REQUEST_BUILD_FAILED", "构建 AI 请求失败", false)
+		}
+		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+		httpReq.Header.Set("Content-Type", "application/json")
+		resp, derr := s.gwClient.Do(httpReq)
+		if derr != nil {
+			return "", "", 0, false, errs.New(502, "TKG_AI_UPSTREAM_UNAVAILABLE", "GATEWAY_UNREACHABLE", "AI 网关暂时不可达，请稍后重试", true)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+		// CRITICAL REDLINE: HTTP 402 ZERO-SWALLOW PASSTHROUGH!
+		if resp.StatusCode == http.StatusPaymentRequired {
+			e := errs.New(402, "TKG_AI_INSUFFICIENT_CREDITS", "TOKENY_CREDITS_EXHAUSTED", "当前 Tokeny 积分余额不足，请充值后继续使用 AI 助手", false)
+			if rechargeURL != "" {
+				e = e.WithDetail("rechargeUrl", rechargeURL)
+			}
+			return "", "", 0, false, e
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return "", "", 0, false, errs.New(502, "TKG_AI_UPSTREAM_ERROR", "GATEWAY_ERROR", "AI 服务响应异常，请稍后重试", true)
+		}
+		var out struct {
+			Choices []struct {
+				Message struct {
+					Content string `json:"content"`
+				} `json:"message"`
+			} `json:"choices"`
+		}
+		_ = json.Unmarshal(raw, &out)
+		if len(out.Choices) > 0 {
+			pts := int64(0)
+			if isManaged {
+				pts = 10
+			}
+			return sanitizeSafeMarkdown(out.Choices[0].Message.Content), model, pts, true, nil
+		}
+		return "", model, 0, false, nil
+	}
+
+	if s.cfg.Mode == config.ModeCloud || s.cfg.ManagedAIOnly {
+		cred, err := s.auth.ResolveTokenyGatewayCredential(ctx, rc.TenantID, rc.ActorID)
+		if err != nil {
+			return "", "", 0, false, err
+		}
+		model := strings.TrimSpace(requestedModel)
+		if model == "" || model == "事格本地智能助手" || model == "默认行动引擎" {
+			model = s.defaultManagedModel()
+		}
+		return sendChat(cred.GatewayBaseURL, cred.APIKey, model, cred.RechargeURL, true)
+	}
+
+	// Standalone / enterprise BYOK real OpenAI-compatible invocation when enabled
 	if rc.WorkspaceID != "" && requestedModel != "事格本地智能助手" {
 		var baseURL, modelName, encKey string
 		var enabled int
@@ -140,43 +484,8 @@ func (s *Service) callManagedOrBYOKLLM(ctx context.Context, rc reqctx.RequestCon
 					model = strings.TrimSpace(modelName)
 				}
 				if model != "" {
-					endpoint := normalizeOpenAIBaseURL(baseURL) + "/chat/completions"
-					var userContent any = userPrompt
-					if len(imagesBase64) > 0 {
-						parts := []map[string]any{{"type": "text", "text": userPrompt}}
-						for _, img := range imagesBase64 {
-							parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": img}})
-						}
-						userContent = parts
-					}
-					reqBody, _ := json.Marshal(map[string]any{
-						"model": model,
-						"messages": []map[string]any{
-							{"role": "system", "content": systemPrompt},
-							{"role": "user", "content": userContent},
-						},
-						"temperature": 0.2,
-					})
-					if httpReq, rerr := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBody)); rerr == nil {
-						httpReq.Header.Set("Authorization", "Bearer "+plainKey)
-						httpReq.Header.Set("Content-Type", "application/json")
-						if resp, derr := s.gwClient.Do(httpReq); derr == nil {
-							raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
-							resp.Body.Close()
-							if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-								var out struct {
-									Choices []struct {
-										Message struct {
-											Content string `json:"content"`
-										} `json:"message"`
-									} `json:"choices"`
-								}
-								_ = json.Unmarshal(raw, &out)
-								if len(out.Choices) > 0 {
-									return sanitizeSafeMarkdown(out.Choices[0].Message.Content), model, 0, true, nil
-								}
-							}
-						}
+					if rep, usedM, pts, ok, callErr := sendChat(baseURL, plainKey, model, "", false); callErr == nil && ok {
+						return rep, usedM, pts, true, nil
 					}
 				}
 			}
@@ -414,48 +723,136 @@ func (s *Service) ApplyProposal(ctx context.Context, rc reqctx.RequestContext, p
 		if selectedIndices != nil && !selSet[item.ItemIndex] {
 			continue
 		}
-		switch kind {
-		case "chaos_extract":
-			vis := item.Visibility
-			if vis == "" {
-				vis = visScope
+		vis := item.Visibility
+		if vis == "" {
+			vis = visScope
+		}
+		if visScope == "team" || !rc.AllowPrivateVault {
+			vis = "team"
+		}
+		action := item.ActionType
+		if action == "" {
+			switch kind {
+			case "chaos_extract":
+				action = "create_task"
+			case "auto_timebox":
+				action = "create_timeblock"
+			case "micro_breakdown":
+				action = "add_checklists"
 			}
-			t, err := s.tasks.CreateTask(ctx, rc, task.CreateTaskInput{
-				Title: item.Title, Visibility: vis, Priority: item.Priority, EstimateMin: item.EstimateMin, MutationOrigin: "local_ai_confirmed",
-			})
+		}
+		switch action {
+		case "create_task":
+			in := task.CreateTaskInput{
+				Title:          item.Title,
+				Visibility:     vis,
+				Priority:       item.Priority,
+				EstimateMin:    item.EstimateMin,
+				NotesMD:        item.NotesMD,
+				PlanDayYMD:     item.PlanDayYMD,
+				Tags:           item.Tags,
+				MutationOrigin: "local_ai_confirmed",
+			}
+			if item.TargetListID != nil && *item.TargetListID != "" {
+				in.ListID = *item.TargetListID
+			}
+			t, err := s.tasks.CreateTask(ctx, rc, in)
 			if err == nil {
 				appliedCount++
 				for _, ck := range item.Checklists {
-					_, _, _ = s.tasks.AddChecklist(ctx, rc, t.ID, ck, 15)
+					if strings.TrimSpace(ck) != "" {
+						_, _, _ = s.tasks.AddChecklist(ctx, rc, t.ID, strings.TrimSpace(ck), 15)
+					}
 				}
 			}
-		case "auto_timebox":
-			if item.EndTick > item.StartTick {
-				vis := item.Visibility
-				if vis == "" {
-					vis = visScope
+		case "update_task":
+			if item.LinkedTaskID != nil && *item.LinkedTaskID != "" {
+				patch := map[string]any{}
+				if strings.TrimSpace(item.Title) != "" {
+					patch["title"] = strings.TrimSpace(item.Title)
 				}
-				if _, err := s.focus.CreateTimeblock(ctx, rc, item.LinkedTaskID, "task_exec", vis, item.Title, item.DayYMD, item.StartTick, item.EndTick, "#4f46e5"); err == nil {
+				if item.Priority != "" {
+					patch["priority"] = item.Priority
+				}
+				if item.EstimateMin > 0 {
+					patch["estimateMin"] = item.EstimateMin
+				}
+				if item.Status != "" {
+					patch["status"] = item.Status
+				}
+				if item.ProgressPct != nil {
+					patch["progressPct"] = *item.ProgressPct
+				}
+				if item.BlockedReason != "" {
+					patch["blockedReason"] = item.BlockedReason
+				}
+				if item.NotesMD != "" {
+					patch["notesMd"] = item.NotesMD
+				}
+				if item.TargetListID != nil && *item.TargetListID != "" {
+					patch["listId"] = *item.TargetListID
+				}
+				if len(patch) > 0 {
+					if _, _, err := s.tasks.UpdateTask(ctx, rc, *item.LinkedTaskID, patch); err == nil {
+						appliedCount++
+					}
+				}
+			}
+		case "create_timeblock":
+			if item.EndTick > item.StartTick {
+				color := item.ColorHex
+				if color == "" {
+					color = "#4f46e5"
+				}
+				if _, err := s.focus.CreateTimeblock(ctx, rc, item.LinkedTaskID, "task_exec", vis, item.Title, item.DayYMD, item.StartTick, item.EndTick, color); err == nil {
 					appliedCount++
 				}
 			}
-		case "micro_breakdown":
+		case "add_checklists":
 			if item.LinkedTaskID != nil && *item.LinkedTaskID != "" {
 				for _, ck := range item.Checklists {
-					if _, _, err := s.tasks.AddChecklist(ctx, rc, *item.LinkedTaskID, ck, 15); err == nil {
-						appliedCount++
+					if strings.TrimSpace(ck) != "" {
+						if _, _, err := s.tasks.AddChecklist(ctx, rc, *item.LinkedTaskID, strings.TrimSpace(ck), 15); err == nil {
+							appliedCount++
+						}
 					}
 				}
 			} else {
 				t, err := s.tasks.CreateTask(ctx, rc, task.CreateTaskInput{
-					Title: item.Title, Visibility: visScope, Priority: item.Priority, EstimateMin: item.EstimateMin, MutationOrigin: "local_ai_confirmed",
+					Title: item.Title, Visibility: vis, Priority: item.Priority, EstimateMin: item.EstimateMin, MutationOrigin: "local_ai_confirmed",
 				})
 				if err == nil {
 					appliedCount++
 					for _, ck := range item.Checklists {
-						_, _, _ = s.tasks.AddChecklist(ctx, rc, t.ID, ck, 15)
+						if strings.TrimSpace(ck) != "" {
+							_, _, _ = s.tasks.AddChecklist(ctx, rc, t.ID, strings.TrimSpace(ck), 15)
+						}
 					}
 				}
+			}
+		case "create_list":
+			lkind := item.ListKind
+			if vis == "team" {
+				lkind = "team"
+			} else if lkind != "personal" {
+				lkind = "personal"
+			}
+			color := item.ColorHex
+			if color == "" {
+				color = "#4f46e5"
+			}
+			if _, err := s.tasks.CreateList(ctx, rc, item.Title, lkind, color); err == nil {
+				appliedCount++
+			}
+		case "create_sticky_note":
+			content := item.Content
+			if content == "" {
+				content = item.NotesMD
+			}
+			if _, err := s.focus.CreateStickyNote(ctx, rc, focus.CreateStickyNoteInput{
+				Title: item.Title, Content: content, StyleKind: "classic", ShapeKind: "square", ColorKey: "butter", FontStyle: "sans",
+			}); err == nil {
+				appliedCount++
 			}
 		}
 	}
@@ -505,7 +902,7 @@ func (s *Service) SaveAISettings(ctx context.Context, rc reqctx.RequestContext, 
 		return errs.New(403, "TKG_AI_BYOK_DISABLED_IN_CLOUD", "MANAGED_AI_ONLY", "云端托管模式禁止修改模型配置", false)
 	}
 	if strings.TrimSpace(baseURL) != "" {
-		if _, err := safenet.ValidateAndNormalizeURL(baseURL, safenet.Config{CloudStrictHTTPS: false}); err != nil {
+		if _, err := safenet.ValidateAndNormalizeURL(baseURL, safenet.Config{CloudStrictHTTPS: false, AllowPrivateEndpoints: true}); err != nil {
 			return errs.New(422, "TKG_AI_INVALID_ENDPOINT", "UNSAFE_AI_BASE_URL", "自定义模型地址不合法", false)
 		}
 	}

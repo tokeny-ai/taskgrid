@@ -1,4 +1,5 @@
 import type {
+  AgentChatRequest,
   AIProposal,
   AIQuotaSnapshot,
   AIWorkflowKind,
@@ -714,6 +715,43 @@ export const api = {
 
   listAIProposals(workspaceId: string) {
     return request<{ proposals: AIProposal[] }>(`/api/v1/workspaces/${workspaceId}/ai/proposals?status=pending`);
+  },
+
+  async streamAgent(workspaceId: string, body: AgentChatRequest, signal?: AbortSignal): Promise<Response> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    };
+    if (inMemoryCsrfToken) {
+      headers['X-CSRF-Token'] = inMemoryCsrfToken;
+    }
+    const resp = await fetch(`/api/v1/workspaces/${workspaceId}/ai/agent`, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => '');
+      let parsed: any = null;
+      try {
+        parsed = txt ? JSON.parse(txt) : null;
+      } catch {
+        // plain error text
+      }
+      const errObj = parsed?.error || {};
+      if (resp.status === 401) {
+        triggerUnauthorizedHandler();
+      }
+      throw new ApiError(
+        resp.status,
+        errObj.code || (resp.status === 402 ? 'INSUFFICIENT_CREDITS' : 'TKG_AI_STREAM_ERROR'),
+        errObj.message || `AI 请求失败 (HTTP ${resp.status})`,
+        errObj.details || {},
+      );
+    }
+    return resp;
   },
 
   async runAIWorkflow(
