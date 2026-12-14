@@ -1,0 +1,914 @@
+/* ============================================================================
+   事格 TaskGrid · 随手贴 (Sticky Notes Board)
+   GPU-composited Stick-On & Peel-Off 3D animations + 7 Die-Cut Shapes + 4 Board Surfaces
+   Respects prefers-reduced-motion cleanly (Modern Web Guidance)
+   ============================================================================ */
+
+.sn-root {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 10px;
+}
+
+.sn-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sn-toolbar-left,
+.sn-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ---------- Board Surfaces (Light & Dark Dual-Theme) ---------- */
+.sn-board-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 520px;
+  border-radius: 16px;
+  border: 1px solid var(--tg-border);
+  overflow: auto;
+  user-select: none;
+  box-shadow: inset 0 1px 4px rgba(15, 23, 42, 0.04);
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.sn-board-wrap.surface-dot {
+  background-color: var(--tg-bg);
+  background-image: radial-gradient(color-mix(in srgb, var(--tg-text-3) 26%, transparent) 1.25px, transparent 1.25px);
+  background-size: 20px 20px;
+}
+
+.sn-board-wrap.surface-grid {
+  background-color: var(--tg-surface);
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--tg-border) 68%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--tg-border) 68%, transparent) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.sn-board-wrap.surface-clean {
+  background: linear-gradient(180deg, var(--tg-subtle) 0%, var(--tg-bg) 100%);
+}
+
+.sn-board-wrap.surface-cork {
+  background-color: #d6b68c;
+  background-image:
+    radial-gradient(rgba(120, 74, 30, 0.16) 1.1px, transparent 1.1px),
+    radial-gradient(rgba(255, 245, 224, 0.28) 1px, transparent 1px),
+    linear-gradient(145deg, #dcc09a 0%, #cca778 52%, #d8b98e 100%);
+  background-size: 14px 14px, 23px 23px, 100% 100%;
+  background-position: 0 0, 7px 9px, 0 0;
+  border-color: #bc9665;
+  box-shadow: inset 0 2px 12px rgba(92, 54, 18, 0.18);
+}
+
+.dark .sn-board-wrap.surface-cork {
+  background-color: #3b2d21;
+  background-image:
+    radial-gradient(rgba(255, 219, 178, 0.08) 1.1px, transparent 1.1px),
+    radial-gradient(rgba(0, 0, 0, 0.25) 1px, transparent 1px),
+    linear-gradient(145deg, #433325 0%, #33261b 55%, #3d2e22 100%);
+  background-size: 14px 14px, 23px 23px, 100% 100%;
+  border-color: rgba(212, 168, 118, 0.25);
+  box-shadow: inset 0 2px 14px rgba(0, 0, 0, 0.45);
+}
+
+.sn-canvas {
+  position: relative;
+  min-width: 100%;
+  min-height: 100%;
+  padding: 20px;
+}
+
+.sn-board-hint {
+  position: sticky;
+  bottom: 14px;
+  left: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--tg-text-3);
+  background: color-mix(in srgb, var(--tg-surface) 84%, transparent);
+  border: 1px solid var(--tg-border);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* ---------- Individual Sticky Note Outer Frame ----------
+   Zero resting GPU-raster blur: integer left/top placement, native box-shadow for regular
+   shapes, and will-change applied ONLY during active drag/peel/enter/tear animations! */
+.sn-note-outer {
+  position: absolute;
+  transform: rotate(var(--sn-rot, 0deg));
+  transform-origin: 18% 14%;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), filter 0.18s ease;
+  border-radius: 12px;
+}
+
+.sn-note-outer.use-box-shadow .sn-paper {
+  box-shadow: 0 10px 22px rgba(15, 23, 42, 0.11), 0 2px 5px rgba(15, 23, 42, 0.07);
+}
+.dark .sn-note-outer.use-box-shadow .sn-paper {
+  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.42), 0 3px 8px rgba(0, 0, 0, 0.28);
+}
+
+.sn-note-outer.use-drop-shadow {
+  filter: drop-shadow(0 8px 14px rgba(15, 23, 42, 0.13)) drop-shadow(0 2px 4px rgba(15, 23, 42, 0.08));
+}
+.dark .sn-note-outer.use-drop-shadow {
+  filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.45)) drop-shadow(0 2px 6px rgba(0, 0, 0, 0.28));
+}
+
+.sn-note-outer:has(:focus-visible):not(.dragging):not(.peeling-drag) {
+  outline: 2px solid rgb(var(--tkui-brand) / 0.65);
+  outline-offset: 4px;
+}
+
+.sn-note-outer.dragging {
+  will-change: transform;
+  transition: none;
+  cursor: grabbing;
+  transform: rotate(calc(var(--sn-rot, 0deg) + 2deg)) scale(1.035);
+}
+.sn-note-outer.dragging.use-box-shadow .sn-paper {
+  box-shadow: 0 24px 38px rgba(15, 23, 42, 0.24), 0 8px 14px rgba(15, 23, 42, 0.12);
+}
+.sn-note-outer.dragging.use-drop-shadow {
+  filter: drop-shadow(0 22px 32px rgba(15, 23, 42, 0.26));
+}
+
+/* Dramatic real-time 3D big-angle lift while dragging the peel corner toward upper-left */
+.sn-note-outer.peeling-drag {
+  will-change: transform;
+  transition: none;
+  transform:
+    translate3d(
+      calc(var(--peel, 0) * -28px),
+      calc(var(--peel, 0) * -26px),
+      0
+    )
+    perspective(860px)
+    rotate(calc(var(--sn-rot, 0deg) - var(--peel, 0) * 26deg))
+    rotateX(calc(var(--peel, 0) * 28deg))
+    rotateY(calc(var(--peel, 0) * -34deg))
+    skewX(calc(var(--peel, 0) * -4deg))
+    scale(calc(1 + var(--peel, 0) * 0.06));
+}
+.sn-note-outer.peeling-drag.use-box-shadow .sn-paper {
+  box-shadow: 0 28px 44px rgba(15, 23, 42, 0.26), 0 8px 16px rgba(15, 23, 42, 0.14);
+}
+.sn-note-outer.peeling-drag.use-drop-shadow {
+  filter: drop-shadow(0 24px 36px rgba(15, 23, 42, 0.28));
+}
+
+/* ---------- GPU-Composited Stick-On ("啪！贴上墙") & Dramatic Big-Angle Peel-Off ("嘶啦！撕掉") ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  .sn-note-outer.entering {
+    will-change: transform, opacity;
+    animation: sn-slap-stick 0.52s cubic-bezier(0.22, 1.18, 0.36, 1) both;
+  }
+
+  .sn-note-outer.tearing {
+    will-change: transform, opacity;
+    pointer-events: none;
+    animation: sn-peel-away 0.62s cubic-bezier(0.28, 0.04, 0.2, 1) forwards;
+  }
+
+  .sn-note-outer.entering .sn-stick-ripple {
+    animation: sn-ripple-burst 0.52s ease-out 0.18s both;
+  }
+
+  .sn-note-outer.entering .sn-washi-tape,
+  .sn-note-outer.entering .sn-pushpin {
+    animation: sn-hardware-press 0.48s cubic-bezier(0.22, 1.2, 0.36, 1) 0.08s both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sn-note-outer.entering {
+    animation: sn-fade-in 0.14s ease-out both;
+  }
+  .sn-note-outer.tearing {
+    pointer-events: none;
+    animation: sn-fade-out 0.14s ease-in forwards;
+  }
+}
+
+@keyframes sn-slap-stick {
+  0% {
+    opacity: 0;
+    transform:
+      translate3d(0, -40px, 0)
+      perspective(900px)
+      rotateX(26deg)
+      rotate(calc(var(--sn-rot, 0deg) + 10deg))
+      scale(1.18);
+  }
+  58% {
+    opacity: 1;
+    transform:
+      translate3d(0, 3px, 0)
+      perspective(900px)
+      rotateX(-3deg)
+      rotate(calc(var(--sn-rot, 0deg) - 1.5deg))
+      scale(0.96);
+  }
+  82% {
+    transform:
+      translate3d(0, -1px, 0)
+      perspective(900px)
+      rotateX(1deg)
+      rotate(calc(var(--sn-rot, 0deg) + 0.5deg))
+      scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(var(--sn-rot, 0deg)) scale(1);
+  }
+}
+
+@keyframes sn-peel-away {
+  0% {
+    opacity: 1;
+    transform:
+      translate3d(0, 0, 0)
+      perspective(860px)
+      rotate(var(--sn-rot, 0deg))
+      scale(1);
+  }
+  26% {
+    opacity: 1;
+    transform:
+      translate3d(-24px, -22px, 0)
+      perspective(860px)
+      rotateX(24deg)
+      rotateY(-30deg)
+      rotate(calc(var(--sn-rot, 0deg) - 22deg))
+      skewX(-4deg)
+      scale(1.06);
+  }
+  62% {
+    opacity: 0.76;
+    transform:
+      translate3d(-96px, -84px, 0)
+      perspective(860px)
+      rotateX(46deg)
+      rotateY(-48deg)
+      rotate(calc(var(--sn-rot, 0deg) - 46deg))
+      skewX(-8deg)
+      scale(0.84);
+  }
+  100% {
+    opacity: 0;
+    transform:
+      translate3d(-190px, -160px, 0)
+      perspective(860px)
+      rotateX(62deg)
+      rotateY(-58deg)
+      rotate(calc(var(--sn-rot, 0deg) - 68deg))
+      skewX(-10deg)
+      scale(0.48);
+  }
+}
+
+@keyframes sn-ripple-burst {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.84);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.16);
+  }
+}
+
+@keyframes sn-hardware-press {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-10px) scale(1.22);
+  }
+  70% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(1px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
+@keyframes sn-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes sn-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.sn-stick-ripple {
+  position: absolute;
+  inset: -6px;
+  border-radius: 18px;
+  border: 2px solid rgb(var(--tkui-brand) / 0.38);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---------- Inner Paper Body + 7 Styles + 7 Die-Cut Shapes ---------- */
+.sn-paper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--sn-bg);
+  background-size: cover;
+  background-position: center;
+  color: var(--sn-ink);
+  border: 1px solid var(--sn-border);
+  border-radius: 10px;
+  overflow: hidden;
+  transition: background 0.2s ease, border-radius 0.2s ease;
+}
+
+/* Crisp readability overlay when an illustration/photo background is set */
+.sn-paper.has-bg::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 48%, rgba(255, 255, 255, 0.56) 0%, rgba(255, 255, 255, 0.22) 72%, rgba(255, 255, 255, 0.04) 100%);
+  pointer-events: none;
+}
+
+/* Real-time diagonal cut: as user drags the peel corner, the bottom-right paper triangle genuinely lifts away! */
+.sn-paper.peeling-cut {
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--peel-cut, 24px)),
+    calc(100% - var(--peel-cut, 24px)) 100%,
+    0 100%
+  );
+}
+
+/* Style: Classic subtle lined paper feel */
+.sn-paper.style-classic::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.35) 0%, transparent 24%, rgba(0, 0, 0, 0.03) 100%);
+  pointer-events: none;
+}
+
+/* Style: Kraft stitched vintage paper */
+.sn-paper.style-kraft {
+  background-image:
+    repeating-linear-gradient(45deg, rgba(120, 72, 24, 0.03) 0 2px, transparent 2px 6px),
+    var(--sn-bg);
+}
+.sn-paper.style-kraft::after {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  border: 1.5px dashed rgba(120, 78, 36, 0.34);
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+/* Style: Polaroid instant film frame */
+.sn-paper.style-polaroid {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 10px 10px 32px;
+  color: #1e293b;
+}
+.sn-polaroid-inner {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border-radius: 4px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: var(--sn-bg);
+  background-size: cover;
+  background-position: center;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sn-polaroid-caption {
+  position: absolute;
+  bottom: 7px;
+  left: 12px;
+  right: 36px;
+  font-size: 11px;
+  color: #64748b;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Style: Frosted Glass (adapts smoothly to Light & Dark mode!) */
+.sn-paper.style-glass {
+  background: rgba(255, 255, 255, 0.76);
+  backdrop-filter: blur(16px) saturate(1.4);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  color: #0f172a;
+}
+.dark .sn-paper.style-glass {
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #f1f5f9;
+}
+.dark .sn-paper.style-glass .sn-title-input,
+.dark .sn-paper.style-glass .sn-body-input {
+  color: #f1f5f9;
+}
+.dark .sn-paper.style-glass .sn-title-input::placeholder,
+.dark .sn-paper.style-glass .sn-body-input::placeholder {
+  color: rgba(203, 213, 225, 0.55);
+}
+
+/* ---------- 7 Die-Cut Shapes ---------- */
+.sn-paper.shape-square {
+  border-radius: 8px 8px 18px 8px;
+}
+
+.sn-paper.shape-torn {
+  border-radius: 6px 6px 0 0;
+  padding-bottom: 14px;
+  clip-path: polygon(
+    0% 0%, 100% 0%, 100% 93%,
+    95% 98%, 90% 93%, 84% 99%, 78% 93%, 72% 98%, 66% 94%, 60% 99%,
+    54% 93%, 48% 98%, 42% 94%, 36% 99%, 30% 93%, 24% 98%, 18% 93%,
+    12% 99%, 6% 94%, 0% 98%
+  );
+}
+
+.sn-paper.shape-ticket {
+  border-radius: 10px;
+  -webkit-mask-image:
+    radial-gradient(circle 11px at 0% 50%, transparent 10.5px, #000 11px),
+    radial-gradient(circle 11px at 100% 50%, transparent 10.5px, #000 11px);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    radial-gradient(circle 11px at 0% 50%, transparent 10.5px, #000 11px),
+    radial-gradient(circle 11px at 100% 50%, transparent 10.5px, #000 11px);
+  mask-composite: intersect;
+}
+.sn-ticket-perf {
+  border-top: 1.5px dashed color-mix(in srgb, var(--sn-muted) 42%, transparent);
+  margin: 0 14px 4px;
+  opacity: 0.7;
+}
+
+.sn-paper.shape-arch {
+  border-radius: 120px 120px 14px 14px;
+  padding-top: 22px;
+}
+
+.sn-paper.shape-cloud {
+  border-radius: 44% 56% 48% 52% / 34% 38% 34% 36%;
+  padding: 12px 14px;
+}
+
+.sn-paper.shape-speech {
+  border-radius: 20px;
+  padding-bottom: 18px;
+  clip-path: polygon(
+    0% 0%, 100% 0%, 100% 87%, 34% 87%, 18% 100%, 21% 87%, 0% 87%
+  );
+}
+
+.sn-paper.shape-heart {
+  border-radius: 26px;
+  clip-path: polygon(
+    50% 98%, 42% 91%, 26% 78%, 11% 62%, 3% 44%, 2% 28%, 8% 14%, 19% 5%, 33% 4%, 44% 11%, 50% 19%,
+    56% 11%, 67% 4%, 81% 5%, 92% 14%, 98% 28%, 97% 44%, 89% 62%, 74% 78%, 58% 91%
+  );
+  padding: 26px 22px 28px;
+}
+
+/* ---------- Hardware: Washi Tape & 3D Pushpin ---------- */
+.sn-washi-tape {
+  position: absolute;
+  top: -11px;
+  left: 50%;
+  transform: translateX(-50%) rotate(-2deg);
+  width: 82px;
+  height: 22px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--sn-accent, #ec4899) 42%, rgba(255, 255, 255, 0.75)) 0 6px,
+    rgba(255, 255, 255, 0.56) 6px 12px
+  );
+  box-shadow: 0 2px 5px rgba(15, 23, 42, 0.14);
+  backdrop-filter: blur(2px);
+  z-index: 6;
+  pointer-events: none;
+  clip-path: polygon(0 4%, 4% 0, 96% 0, 100% 6%, 98% 50%, 100% 96%, 96% 100%, 4% 100%, 0 94%, 2% 50%);
+}
+
+.sn-pushpin {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 30%, #ffffff 0%, var(--sn-accent, #ef4444) 36%, color-mix(in srgb, var(--sn-accent, #ef4444) 68%, #000) 100%);
+  box-shadow: 0 5px 8px rgba(15, 23, 42, 0.34), inset 0 -2px 3px rgba(0, 0, 0, 0.25);
+  z-index: 7;
+  pointer-events: none;
+}
+.sn-pushpin::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  width: 6px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.72);
+  transform: rotate(-28deg);
+}
+
+/* ---------- Interactive Header, Typography & Text Inputs ---------- */
+.sn-head {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 11px 12px 4px;
+  cursor: grab;
+}
+.sn-head:active {
+  cursor: grabbing;
+}
+
+.sn-paper.shape-arch .sn-head {
+  padding: 12px 34px 4px;
+  justify-content: center;
+}
+.sn-paper.shape-arch .sn-title-input {
+  text-align: center;
+}
+.sn-paper.shape-arch .sn-body-input {
+  padding: 6px 20px 14px;
+}
+.sn-paper.shape-heart .sn-head {
+  padding: 4px 14px 2px;
+  justify-content: center;
+}
+
+.sn-title-input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: 15px;
+  font-weight: 700;
+  color: inherit;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  cursor: text;
+  -webkit-font-smoothing: subpixel-antialiased;
+}
+.sn-paper.has-bg .sn-title-input,
+.sn-paper.has-bg .sn-body-input {
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+.sn-title-input::placeholder {
+  color: color-mix(in srgb, var(--sn-muted) 68%, transparent);
+  font-weight: 500;
+}
+
+.sn-body-input {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  width: 100%;
+  min-height: 60px;
+  resize: none;
+  border: none;
+  background: transparent;
+  outline: none;
+  padding: 5px 13px 16px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.65;
+  color: inherit;
+  user-select: text;
+  -webkit-font-smoothing: subpixel-antialiased;
+}
+.sn-body-input::placeholder {
+  color: color-mix(in srgb, var(--sn-muted) 64%, transparent);
+  font-weight: 400;
+}
+
+.sn-paper.shape-heart .sn-body-input {
+  padding: 2px 12px 6px;
+  text-align: center;
+  font-size: 13px;
+}
+
+.sn-font-hand {
+  font-family: 'LXGW WenKai', 'Kaiti SC', 'STKaiti', 'KaiTi', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+.sn-font-hand .sn-title-input {
+  font-size: 16.5px;
+}
+.sn-font-hand .sn-body-input {
+  font-size: 15.5px;
+  font-weight: 600;
+}
+.sn-font-sans {
+  font-family: var(--font-sans, 'Inter', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif);
+}
+.sn-font-serif {
+  font-family: 'Songti SC', 'STSong', 'Microsoft YaHei', Georgia, serif;
+}
+.sn-font-mono {
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+}
+
+/* Floating Quick Action Strip (Appears cleanly above card on hover/focus) */
+.sn-actions {
+  position: absolute;
+  top: -34px;
+  right: 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 5px;
+  border-radius: 999px;
+  background: var(--tg-surface);
+  border: 1px solid var(--tg-border);
+  box-shadow: var(--tk-shadow-md);
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  z-index: 12;
+}
+.sn-note-outer:hover .sn-actions,
+.sn-note-outer:focus-within .sn-actions,
+.sn-note-outer.menu-open .sn-actions {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+.sn-note-outer.dragging .sn-actions,
+.sn-note-outer.tearing .sn-actions {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sn-act-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tg-text-2);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.sn-act-btn:hover {
+  background: var(--tg-hover);
+  color: var(--tg-text);
+}
+.sn-act-btn.danger:hover {
+  background: rgba(239, 68, 68, 0.12);
+  color: #dc2626;
+}
+
+/* ---------- Interactive Realistic Corner-Curl Peel Handle ---------- */
+.sn-peel-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: var(--peel-cut, 24px);
+  height: var(--peel-cut, 24px);
+  z-index: 8;
+  cursor: grab;
+  border: none;
+  padding: 0;
+  background: transparent;
+  transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), height 0.22s cubic-bezier(0.22, 1, 0.36, 1), transform 0.22s ease;
+}
+.sn-note-outer.peeling-drag .sn-peel-handle {
+  transition: none;
+  cursor: grabbing;
+}
+.sn-peel-handle::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--sn-curl, #f0dc82) 70%, #ffffff) 0%,
+    var(--sn-curl, #f0dc82) 45%,
+    rgba(15, 23, 42, 0.22) 49.5%,
+    color-mix(in srgb, var(--tg-bg) 78%, rgba(15, 23, 42, 0.14)) 51%,
+    color-mix(in srgb, var(--tg-bg) 92%, rgba(15, 23, 42, 0.08)) 100%
+  );
+  border-top-left-radius: 6px;
+  border-bottom-right-radius: 8px;
+  box-shadow: -2px -2px 5px rgba(15, 23, 42, 0.14);
+  transition: filter 0.18s ease, box-shadow 0.18s ease;
+}
+.sn-note-outer.peeling-drag .sn-peel-handle::before {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--sn-curl, #f0dc82) 78%, #ffffff) 0%,
+    var(--sn-curl, #f0dc82) 62%,
+    color-mix(in srgb, var(--sn-curl, #f0dc82) 82%, #000000) 100%
+  );
+  clip-path: polygon(0% 0%, 100% 0%, 0% 100%);
+  box-shadow: none;
+  filter: drop-shadow(-8px -8px 16px rgba(15, 23, 42, 0.28));
+}
+.sn-peel-handle.nudged {
+  animation: sn-corner-wiggle 0.34s ease-in-out;
+}
+@keyframes sn-corner-wiggle {
+  0%, 100% { transform: scale(1); }
+  45% { transform: scale(1.38) translate(-3px, -3px); }
+}
+.sn-peel-handle.peel-shape-torn {
+  right: 1px;
+  bottom: 14px;
+}
+.sn-peel-handle.peel-shape-cloud {
+  right: 14px;
+  bottom: 14px;
+}
+.sn-peel-handle.peel-shape-speech {
+  right: 6px;
+  bottom: 28px;
+}
+.sn-peel-handle.peel-shape-heart {
+  right: 28px;
+  bottom: 26px;
+}
+.sn-peel-handle.peel-shape-cloud::before,
+.sn-peel-handle.peel-shape-heart::before {
+  clip-path: none;
+  border-radius: 50% 42% 56% 44%;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.9) 0%,
+    var(--sn-curl, #f0dc82) 100%
+  );
+  border: 1px solid rgba(15, 23, 42, 0.14);
+}
+.sn-note-outer:not(.peeling-drag):hover .sn-peel-handle {
+  width: 34px;
+  height: 34px;
+}
+.sn-peel-hint {
+  position: absolute;
+  right: 14px;
+  bottom: 42px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: #ef4444;
+  color: #ffffff;
+  box-shadow: 0 6px 14px rgba(239, 68, 68, 0.38);
+  pointer-events: none;
+  z-index: 15;
+}
+.sn-peel-guide {
+  position: absolute;
+  right: 10px;
+  bottom: 40px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: rgba(15, 23, 42, 0.86);
+  color: #ffffff;
+  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.25);
+  pointer-events: none;
+  z-index: 15;
+}
+
+/* Style Customizer Mini-Popover anchored below actions */
+.sn-style-pop {
+  position: absolute;
+  top: 2px;
+  left: calc(100% + 10px);
+  width: 248px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--tg-surface);
+  border: 1px solid var(--tg-border);
+  box-shadow: var(--tk-shadow-lg);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sn-style-pop.flip-left {
+  left: auto;
+  right: calc(100% + 10px);
+}
+.sn-pop-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tg-text-3);
+  margin-bottom: 4px;
+}
+.sn-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.sn-mini-chip {
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--tg-border);
+  background: var(--tg-subtle);
+  color: var(--tg-text-2);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+.sn-mini-chip:hover {
+  border-color: var(--tg-accent-border);
+  color: var(--tg-accent);
+}
+.sn-mini-chip.active {
+  background: var(--tg-accent-soft);
+  border-color: var(--tg-accent);
+  color: var(--tg-accent);
+  font-weight: 600;
+}
+
+.sn-swatch-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sn-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(15, 23, 42, 0.16);
+  cursor: pointer;
+  transition: transform 0.12s;
+}
+.sn-swatch:hover {
+  transform: scale(1.14);
+}
+.sn-swatch.active {
+  outline: 2px solid var(--tg-accent);
+  outline-offset: 2px;
+}
+
+/* Floating Undo Tear Banner */
+.sn-undo-bar {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px 9px 16px;
+  border-radius: 999px;
+  background: var(--tg-surface);
+  border: 1px solid var(--tg-border);
+  box-shadow: var(--tk-shadow-lg);
+  font-size: 13px;
+  color: var(--tg-text);
+  z-index: 80;
+}

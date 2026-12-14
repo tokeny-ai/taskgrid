@@ -1,0 +1,210 @@
+/* ============================================================================
+ * Tokeny SaaS Shell Complementary Styles (Dual-Theme Semantic Variables)
+ * Core design tokens, controls, dialogs, dropdowns, and pills are provided by @tokeny/ui.
+ * ============================================================================ */
+
+@keyframes tk-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.animate-spin {
+  animation: tk-spin 1s linear infinite;
+}
+
+/* ---------- 1. Landing Header (Locked 64px) & 4-Col Dark Footer ---------- */
+.tk-lp-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  height: 64px;
+  min-height: 64px;
+  max-height: 64px;
+  background: color-mix(in srgb, var(--tk-bg-surface) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--tk-border);
+  font-family: var(--tk-font-sans);
+}
+
+.tk-lp-header-inner {
+  max-width: 1280px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.tk-lp-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--tk-brand-soft);
+  color: var(--tk-brand-text);
+  border: 1px solid var(--tk-brand-border);
+  white-space: nowrap;
+}
+
+.tk-lp-nav {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+}
+
+.tk-lp-nav a {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--tk-text-secondary);
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.tk-lp-nav a:hover {
+  color: var(--tk-text);
+}
+
+.tk-lp-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tk-lp-footer {
+  background: #090d16;
+  color: #94a3b8;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 48px 24px 32px;
+  font-family: var(--tk-font-sans);
+}
+
+.tk-lp-footer-grid {
+  max-width: 1280px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1.2fr 1fr;
+  gap: 32px;
+  padding-bottom: 32px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+@media (max-width: 768px) {
+  .tk-lp-nav { display: none; }
+  .tk-lp-footer-grid { grid-template-columns: 1fr 1fr; }
+}
+
+.tk-lp-footer-col h4 {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #f1f5f9;
+}
+
+.tk-lp-footer-col ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tk-lp-footer-col a,
+.tk-lp-footer-col button {
+  font-size: 13px;
+  color: #94a3b8;
+  text-decoration: none;
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.tk-lp-footer-col a:hover,
+.tk-lp-footer-col button:hover {
+  color: #ffffff;
+}
+
+.tk-lp-footer-bottom {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding-top: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+/* ---------- 2. Unified Docked Right AI Panel (Locked 380px) ---------- */
+.tk-ai-panel {
+  width: 380px;
+  min-width: 380px;
+  max-width: 380px;
+  height: 100%;
+  background: var(--tk-bg-surface);
+  color: var(--tk-text);
+  border-left: 1px solid var(--tk-border);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  font-family: var(--tk-font-sans);
+  z-index: 20;
+}
+
+.tk-ai-hdr {
+  height: 44px;
+  min-height: 44px;
+  max-height: 44px;
+  padding: 0 12px 0 14px;
+  border-bottom: 1px solid var(--tk-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--tk-bg-surface);
+  flex-shrink: 0;
+}
+
+.tk-ai-hdr-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tk-ai-hdr-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--tk-text);
+}
+
+.tk-ai-hdr-tag {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--tk-bg-muted);
+  color: var(--tk-text-muted);
+}
+
+.tk-ai-modelbar {
+  height: 38px;
+  min-height: 38px;
+  max-height: 38px;
+  padding: 0 12px;
+  background: var(--tk-bg-subtle);
+  border-bottom: 1px solid var(--tk-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--tk-text-muted);
+  flex-shrink: 0;
+}

@@ -1,0 +1,32 @@
+# Root-anchored compiled binaries (NEVER bare "taskgrid" which would ignore cmd/taskgrid/!)
+/taskgrid
+/taskgrid.exe
+/taskgrid-linux-amd64
+/taskgrid-darwin-arm64
+/taskgrid-windows-amd64.exe
+
+# Local runtime data & temporary test directories
+/data/
+/.tmp_e2e_data/
+*.db
+*.db-wal
+*.db-shm
+.master.key
+.env
+.env.*
+!.env.example
+!.env.saas.example
+*.pem
+*.key
+
+# Frontend dependencies & build caches
+web/node_modules/
+web/.vite/
+web/dist/
+*.tsbuildinfo
+
+# OS / IDE noise
+.DS_Store
+Thumbs.db
+*.log
+*.tmp

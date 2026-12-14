@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>事格 TaskGrid — 个人 15 分钟时间块专注 × 团队敏捷行动工作台</title>
+  <meta name="description" content="事格 TaskGrid：开源可私有化部署的个人时间块专注与团队敏捷行动工作台，原生双向联通序格 PhaseGrid，单文件 15.29 MiB，零 Chrome 矢量手账 PDF。" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif; background: #f8fafc; color: #0f172a; line-height: 1.6; }
+    a { color: inherit; text-decoration: none; }
+    .container { max-width: 1140px; margin: 0 auto; padding: 0 24px; }
+    header { height: 64px; background: rgba(255,255,255,0.92); backdrop-filter: blur(10px); border-bottom: 1px solid #e2e8f0; position: sticky; top: 0; z-index: 40; }
+    .hdr-inner { height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+    .badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #eef2ff; color: #4338ca; }
+    .nav { display: flex; gap: 22px; font-size: 13.5px; color: #475569; font-weight: 500; }
+    .nav a:hover { color: #4f46e5; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; height: 36px; padding: 0 16px; border-radius: 8px; font-size: 13px; font-weight: 600; border: 1px solid #cbd5e1; background: #ffffff; color: #334155; }
+    .btn-primary { background: #4f46e5; color: #ffffff; border-color: #4f46e5; box-shadow: 0 2px 8px rgba(79,70,229,0.22); }
+    .btn-primary:hover { background: #4338ca; }
+    .hero { padding: 64px 0 56px; background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%); text-align: center; }
+    .hero h1 { font-size: 40px; line-height: 1.22; font-weight: 800; margin: 16px auto 14px; max-width: 780px; letter-spacing: -0.02em; }
+    .hero p { font-size: 16px; color: #475569; max-width: 680px; margin: 0 auto 28px; }
+    .hero-cta { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-bottom: 36px; }
+    .shot-frame { border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 24px 60px -16px rgba(15,23,42,0.16); background: #ffffff; }
+    .shot-frame img { display: block; width: 100%; height: auto; }
+    section { padding: 60px 0; border-top: 1px solid #e2e8f0; }
+    h2 { font-size: 26px; font-weight: 800; margin: 0 0 8px; text-align: center; }
+    .sub { text-align: center; color: #64748b; font-size: 14px; margin: 0 0 32px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+    .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 20px; }
+    .card h3 { margin: 0 0 8px; font-size: 15.5px; font-weight: 700; }
+    .card p { margin: 0; font-size: 13px; color: #64748b; }
+    .metrics { width: 100%; border-collapse: collapse; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; font-size: 13.5px; }
+    .metrics th, .metrics td { padding: 12px 16px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+    .metrics th { background: #f8fafc; font-weight: 700; color: #334155; }
+    .metrics td strong { color: #4338ca; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 18px 20px; border-radius: 12px; overflow-x: auto; font-size: 13px; line-height: 1.65; }
+    footer { background: #090d16; color: #94a3b8; padding: 48px 0 32px; font-size: 13px; }
+    .ftr-grid { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 28px; margin-bottom: 32px; }
+    .ftr-col h4 { color: #ffffff; margin: 0 0 12px; font-size: 13.5px; }
+    .ftr-col ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+    .ftr-col a:hover { color: #ffffff; }
+    .ftr-bottom { border-top: 1px solid rgba(255,255,255,0.08); padding-top: 20px; display: flex; justify-content: space-between; font-size: 12px; flex-wrap: wrap; gap: 8px; }
+    @media (max-width: 860px) {
+      .grid-3, .grid-2, .ftr-grid { grid-template-columns: 1fr; }
+      .nav { display: none; }
+      .hero h1 { font-size: 28px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container hdr-inner">
+      <a class="brand" href="#">
+        <svg viewBox="0 0 128 128" width="28" height="28" aria-hidden="true">
+          <defs>
+            <linearGradient id="tg-logo-g" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#7c6cff" />
+              <stop offset="1" stop-color="#4f37d9" />
+            </linearGradient>
+          </defs>
+          <rect width="128" height="128" rx="30" fill="url(#tg-logo-g)" />
+          <path d="M28 39H78M53 39V90" fill="none" stroke="#fff" stroke-width="18" stroke-linecap="round" />
+          <path d="M92 54C95.24 68.76 95.24 68.76 110 72C95.24 75.24 95.24 75.24 92 90C88.76 75.24 88.76 75.24 74 72C88.76 68.76 88.76 68.76 92 54Z" fill="#fff" />
+        </svg>
+        <span>事格 TaskGrid</span>
+        <span class="badge">Open-Core · 15.29 MiB</span>
+      </a>
+      <nav class="nav">
+        <a href="#showcase">产品实拍</a>
+        <a href="#features">核心能力</a>
+        <a href="#benchmarks">硬核实测</a>
+        <a href="#quickstart">30 秒启动</a>
+      </nav>
+      <div style="display:flex;gap:10px;">
+        <a class="btn" href="#quickstart">私有化部署</a>
+        <a class="btn btn-primary" href="https://taskgrid.tokeny-ai.com">体验云服务 →</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div class="container">
+        <span class="badge">个人 15 分钟时间块专注 × 团队敏捷协同 × 序格 PhaseGrid 双向联通</span>
+        <h1>把散落待办装进时间块，<br />让个人专注与团队交付同频</h1>
+        <p>单文件 15.29 MiB 纯 Go + React 19 静态交付，内置双语快录、中国法定调休重复、私密与团队四参隔离、零 Chrome 矢量 PDF 行动手账，与兄弟产品「序格 PhaseGrid」无缝打通项目关键路径与工时。</p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" style="height:42px;padding:0 22px;font-size:14px;" href="https://taskgrid.tokeny-ai.com">立即使用在线版</a>
+          <a class="btn" style="height:42px;padding:0 22px;font-size:14px;" href="#quickstart">30 秒源码自建</a>
+        </div>
+        <div class="shot-frame">
+          <img src="./images/03-editor-timebox-ai.png" alt="事格 TaskGrid 今日 15 分钟时间块工作台与 AI 助手" />
+        </div>
+      </div>
+    </div>
+
+    <section id="showcase" style="background:#ffffff;">
+      <div class="container">
+        <h2>全链路桌面端真实界面一览</h2>
+        <p class="sub">统一的 Tokeny 极简浅色专业工作台（1440×900 视口实拍，1024×640 高清导出），零干扰聚焦当日执行与团队协同</p>
+        <div class="grid-2">
+          <div class="card">
+            <h3 style="margin-bottom:10px;">产品首页 · 交互式自然语言快录预览</h3>
+            <div class="shot-frame"><img src="./images/01-landing-hero.png" alt="事格首页交互式自然语言快录" /></div>
+          </div>
+          <div class="card">
+            <h3 style="margin-bottom:10px;">工作空间中心 · 空间与 16 套场景模板入口</h3>
+            <div class="shot-frame"><img src="./images/02-workspace-hub.png" alt="事格工作空间中心" /></div>
+          </div>
+          <div class="card">
+            <h3 style="margin-bottom:10px;">清单与分诊 · 微步骤抽屉与私密公开流转</h3>
+            <div class="shot-frame"><img src="./images/04-editor-list-checklists.png" alt="清单与微步骤抽屉" /></div>
+          </div>
+          <div class="card">
+            <h3 style="margin-bottom:10px;">5 列敏捷看板流 · 状态一步推进</h3>
+            <div class="shot-frame"><img src="./images/05-editor-kanban-board.png" alt="5 列敏捷看板流" /></div>
+          </div>
+          <div class="card" style="grid-column: 1 / -1;">
+            <h3 style="margin-bottom:10px;">序格 PhaseGrid 双向联通 · 关键路径任务发现与工时草稿回填</h3>
+            <div class="shot-frame"><img src="./images/06-phasegrid-bridge-modal.png" alt="序格 PhaseGrid 双向联通" /></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="container">
+        <h2>六大核心工程特性</h2>
+        <p class="sub">既满足个人极致专注，又严格守住团队协同与企业安全边界</p>
+        <div class="grid-3">
+          <div class="card">
+            <h3>15 分钟时间块与一键智能求解</h3>
+            <p>基于 96-bit 位图引擎，自动避让固定会议与午休空档，守住每日健康专注上限并支持番茄时长记录。</p>
+          </div>
+          <div class="card">
+            <h3>个人私密 × 团队共享四参隔离</h3>
+            <p>同一工作台管理私人安排与团队项目，私密数据绝不泄露至团队周报、共享看板、WebSocket 或离职交接。</p>
+          </div>
+          <div class="card">
+            <h3>序格 PhaseGrid 零侵入双向桥</h3>
+            <p>自动发现序格空间与我的任务，7 态最短路径跳板 + Origin Ledger 防回环账本，支持回填 D09 工时草稿。</p>
+          </div>
+          <div class="card">
+            <h3>中英双语快录 + 法定节假日调休</h3>
+            <p>零回溯词法器毫秒级提取时间、时长、优先级、标签，内置 2025–2027 中国法定节假日与补班调休引擎。</p>
+          </div>
+          <div class="card">
+            <h3>先预览再落盘 AI 助手 + MCP</h3>
+            <p>群聊/截图提炼、一键排时间块、微步拆解与收官日报全部生成 Dry-Run 草案；原生支持 Streamable HTTP MCP。</p>
+          </div>
+          <div class="card">
+            <h3>零 Chrome 矢量 PDF + 双擎存储</h3>
+            <p>纯 Go TrueType 字体子集直出无水印 A4 手账 PDF；单机零配置 SQLite WAL，生产无缝切换 MySQL 8.0。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmarks" style="background:#ffffff;">
+      <div class="container">
+        <h2>全链路实测性能指标（Go 1.26.4 · CGO_ENABLED=0）</h2>
+        <p class="sub">所有指标均来自本仓可复现单测与压测夹具，零水分、零外部无头浏览器依赖</p>
+        <table class="metrics">
+          <thead>
+            <tr>
+              <th>工程指标项</th>
+              <th>全规模实测结果</th>
+              <th>门禁红线</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>静态单文件二进制（含前端 + 字体子集 + SQLite/MySQL + 时区库）</td><td><strong>15.29 MiB</strong>（16,032,768 B）</td><td>&lt;= 19.0 MiB</td></tr>
+            <tr><td>120B 中英双语快录词法解析</td><td><strong>1.74 μs/op</strong>（1 allocs/op，P99 7.60 μs）</td><td>&lt; 25 μs</td></tr>
+            <tr><td>1,000 条中国法定调休规则 × 365 天展开</td><td><strong>0.673 ms/op</strong></td><td>&lt; 1.0 ms</td></tr>
+            <tr><td>500 任务 + 200 障碍 15m 时间块求解 + 独立校验</td><td><strong>0.199 ms/op</strong>（P95 1.01 ms）</td><td>P50 &lt; 0.38 ms · P95 &lt; 0.85 ms · P99 &lt; 1.2 ms</td></tr>
+            <tr><td>序格 2,000 任务 Gzip 快照解码 + WBS 深度校验</td><td><strong>2.47 ms/op</strong>（P50 2.06 ms / P95 3.54 ms）</td><td>P50 &lt; 2.8 ms · P95 &lt; 5.5 ms · P99 &lt; 8.0 ms</td></tr>
+            <tr><td>284 唯一汉字（300+ 字形）A4 矢量每日手账 PDF</td><td><strong>82.4 KB / 6.09 ms/op</strong>（P99 16.55 ms）</td><td>&lt; 100 KB &amp; &lt; 35 ms</td></tr>
+            <tr><td>SQLite WAL 50 协程 × 5 写事务 + HMAC 审计链</td><td><strong>0 SQLITE_BUSY / 100% 链完整</strong></td><td>0 锁冲突</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="quickstart">
+      <div class="container">
+        <h2>30 秒极速自建</h2>
+        <p class="sub">单机 SQLite WAL 零依赖启动，企业团队支持 Docker + MySQL 8.0 生产编排</p>
+        <pre><code># 1. 编译 React 19 前端并嵌入 Go 二进制
+cd web &amp;&amp; pnpm install &amp;&amp; pnpm run build &amp;&amp; cd ..
+
+# 2. 构建纯 Go 静态单文件（CGO_ENABLED=0，含内嵌时区库约 15.3 MiB）
+CGO_ENABLED=0 go build -tags timetzdata -trimpath -ldflags="-s -w" -o taskgrid ./cmd/taskgrid
+
+# 3. 立即运行（访问 http://127.0.0.1:8096）
+./taskgrid</code></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <div class="ftr-grid">
+        <div class="ftr-col">
+          <h4>事格 TaskGrid</h4>
+          <p style="margin:0;line-height:1.7;">个人 15 分钟时间块专注与团队敏捷行动工作台，与序格 PhaseGrid 原生互联。<br />开源协议：Apache-2.0（附加商业托管限制条款 No-SaaS）。</p>
+        </div>
+        <div class="ftr-col">
+          <h4>页面导航</h4>
+          <ul>
+            <li><a href="#showcase">产品全链路实拍</a></li>
+            <li><a href="#features">六大核心工程特性</a></li>
+            <li><a href="#benchmarks">全规模压测实测数据</a></li>
+            <li><a href="#quickstart">30 秒源码自建指南</a></li>
+          </ul>
+        </div>
+        <div class="ftr-col">
+          <h4>Tokeny 云服务矩阵</h4>
+          <ul>
+            <li><a href="https://phasegrid.tokeny-ai.com" target="_blank" rel="noopener">序格 PhaseGrid · 项目排期</a></li>
+            <li><a href="https://inkgrid.tokeny-ai.com" target="_blank" rel="noopener">墨格 InkGrid · 智能报表</a></li>
+            <li><a href="https://lumagrid.tokeny-ai.com" target="_blank" rel="noopener">光格 LumaGrid · 影像修图</a></li>
+            <li><a href="https://diagram.tokeny-ai.com" target="_blank" rel="noopener">绘界 DiagramForge · 协作白板</a></li>
+          </ul>
+        </div>
+        <div class="ftr-col">
+          <h4>生态服务</h4>
+          <ul>
+            <li><a href="https://taskgrid.tokeny-ai.com" target="_blank" rel="noopener">事格在线云服务</a></li>
+            <li><a href="https://tokeny-ai.com/membership" target="_blank" rel="noopener">Tokeny 会员与积分中心</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="ftr-bottom">
+        <span>© 2026 Tokeny Cloud · 事格 TaskGrid</span>
+        <span>Zero External CDN · Self-Contained Static Showcase</span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

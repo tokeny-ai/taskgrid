@@ -1,0 +1,153 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+@import "@tokeny/ui/v4.css";
+@source "../node_modules/@tokeny/ui/src";
+@source "../node_modules/@tokeny/ui/dist";
+
+/* ============================================================================
+ * 事格 TaskGrid × @tokeny/ui v1.0.0 Precision Studio Flat Design System
+ * Single source of truth: every surface, border, text, brand, and elevation
+ * token derives directly from @tokeny/ui's --tkui-* Warm Porcelain Light &
+ * 5-tier Obsidian Dark palette.
+ * ============================================================================ */
+
+:root,
+[data-theme="light"] {
+  /* Tokeny 品牌色系 — 直接继承 @tokeny/ui 语义令牌 */
+  --tk-brand: rgb(var(--tkui-brand));
+  --tk-brand-vivid: rgb(var(--tkui-brand-hover));
+  --tk-brand-hover: rgb(var(--tkui-brand-hover));
+  --tk-brand-deep: rgb(var(--tkui-brand-deep));
+  --tk-brand-text: rgb(var(--tkui-brand-text));
+  --tk-brand-soft: rgb(var(--tkui-brand-soft));
+  --tk-brand-border: rgb(var(--tkui-brand-border));
+
+  /* Precision Studio 扁平表面与文本 (Warm Porcelain Light) */
+  --tk-bg-canvas: rgb(var(--tkui-canvas));
+  --tk-bg-surface: rgb(var(--tkui-surface));
+  --tk-bg-elevated: rgb(var(--tkui-elevated));
+  --tk-bg-subtle: rgb(var(--tkui-subtle));
+  --tk-bg-muted: rgb(var(--tkui-muted));
+  --tk-border: rgb(var(--tkui-border));
+  --tk-border-strong: rgb(var(--tkui-border-strong));
+  --tk-text: rgb(var(--tkui-fg));
+  --tk-text-secondary: rgb(var(--tkui-fg-secondary));
+  --tk-text-muted: rgb(var(--tkui-fg-muted));
+  --tk-text-dim: rgb(var(--tkui-fg-dim));
+
+  /* 语义状态色 */
+  --tk-credits-bg: #fffbeb;
+  --tk-credits-border: #fde68a;
+  --tk-credits-text: #92400e;
+  --tk-credits-icon: #f59e0b;
+  --tk-success: #10b981;
+  --tk-success-soft: #ecfdf5;
+  --tk-success-text: #047857;
+  --tk-warning: #f59e0b;
+  --tk-warning-soft: #fffbeb;
+  --tk-warning-text: #b45309;
+  --tk-danger: #ef4444;
+  --tk-danger-soft: #fef2f2;
+  --tk-danger-text: #dc2626;
+  --tk-info: #0ea5e9;
+  --tk-info-soft: #f0f9ff;
+  --tk-info-text: #0369a1;
+
+  /* 几何尺寸、扁平投影与字体 */
+  --tk-topbar-h: 48px;
+  --tk-ws-topbar-h: 56px;
+  --tk-lp-topbar-h: 64px;
+  --tk-footer-h: 28px;
+  --tk-ai-panel-w: 380px;
+  --tk-radius-sm: 8px;
+  --tk-radius-md: 12px;
+  --tk-radius-lg: 16px;
+  --tk-backdrop: rgba(2, 6, 23, 0.55);
+  --tk-shadow-xs: var(--tkui-shadow-xs);
+  --tk-shadow-sm: var(--tkui-shadow-sm);
+  --tk-shadow-md: var(--tkui-shadow-md);
+  --tk-shadow-lg: var(--tkui-shadow-lg);
+  --tk-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --tk-font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* TaskGrid 语义令牌 100% 映射至 @tokeny/ui */
+  --tg-accent: rgb(var(--tkui-brand));
+  --tg-accent-hover: rgb(var(--tkui-brand-hover));
+  --tg-accent-text: rgb(var(--tkui-brand-text));
+  --tg-accent-soft: rgb(var(--tkui-brand-soft));
+  --tg-accent-border: rgb(var(--tkui-brand-border));
+  --tg-text: rgb(var(--tkui-fg));
+  --tg-text-2: rgb(var(--tkui-fg-secondary));
+  --tg-text-3: rgb(var(--tkui-fg-muted));
+  --tg-text-dim: rgb(var(--tkui-fg-dim));
+  --tg-border: rgb(var(--tkui-border));
+  --tg-border-strong: rgb(var(--tkui-border-strong));
+  --tg-hover: rgb(var(--tkui-muted));
+  --tg-bg: rgb(var(--tkui-canvas));
+  --tg-surface: rgb(var(--tkui-surface));
+  --tg-elevated: rgb(var(--tkui-elevated));
+  --tg-subtle: rgb(var(--tkui-subtle));
+  --tg-side: rgb(var(--tkui-surface));
+  --tg-danger: var(--tk-danger-text);
+  --tg-radius: 10px;
+  --tg-shadow: var(--tkui-shadow-xs);
+  --tg-shadow-lg: var(--tkui-shadow-lg);
+}
+
+.dark,
+[data-theme="dark"] {
+  --tk-credits-bg: rgba(245, 158, 11, 0.14);
+  --tk-credits-border: rgba(245, 158, 11, 0.34);
+  --tk-credits-text: #fcd34d;
+  --tk-credits-icon: #fbbf24;
+  --tk-success-soft: rgba(16, 185, 129, 0.16);
+  --tk-success-text: #34d399;
+  --tk-warning-soft: rgba(245, 158, 11, 0.16);
+  --tk-warning-text: #fbbf24;
+  --tk-danger-soft: rgba(239, 68, 68, 0.16);
+  --tk-danger-text: #f87171;
+  --tk-info-soft: rgba(14, 165, 233, 0.16);
+  --tk-info-text: #38bdf8;
+  --tk-backdrop: rgba(2, 6, 23, 0.68);
+  --tg-danger: var(--tk-danger-text);
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  font-family: var(--tk-font-sans);
+  background: var(--tg-bg);
+  color: var(--tg-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Atomic theme switch: prevent 150ms light/dark background smear on child controls */
+.tg-theme-switching,
+.tg-theme-switching *,
+.tg-theme-switching *::before,
+.tg-theme-switching *::after {
+  transition: none !important;
+}
+
+/* ── Unified native checkbox fallback (never collides with @tokeny/ui sr-only Checkbox) ── */
+input[type='checkbox']:not(.tkui-native-checkbox):not(.sr-only) {
+  appearance: none;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--tg-border-strong);
+  border-radius: 4px;
+  background: var(--tg-surface) center / 10px 10px no-repeat;
+  cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+input[type='checkbox']:not(.tkui-native-checkbox):not(.sr-only):hover {
+  border-color: var(--tg-accent);
+}
+input[type='checkbox']:not(.tkui-native-checkbox):not(.sr-only):checked {
+  border-color: var(--tg-accent);
+  background-color: var(--tg-accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.3 2.3 4.7-4.9' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}

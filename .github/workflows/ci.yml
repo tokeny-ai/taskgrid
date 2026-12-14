@@ -1,0 +1,60 @@
+name: TaskGrid CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  oss-guard:
+    name: OSS Security Guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run OSS leakage guard
+        run: bash scripts/oss-guard.sh
+
+  backend-and-frontend:
+    name: Web & Go Vet, Test & Static Build
+    needs: oss-guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Frontend typecheck & production build
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run typecheck
+          pnpm run build
+
+      - name: Go vet & test suite (CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go vet ./...
+          go test -p 1 -count=1 ./...
+
+      - name: Static binary build & 19.0 MiB size guard
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go build -tags timetzdata -trimpath -ldflags="-s -w" -o taskgrid ./cmd/taskgrid
+          SIZE=$(stat -c%s taskgrid)
+          echo "Binary size: ${SIZE} bytes"
+          test "${SIZE}" -le 19922944
