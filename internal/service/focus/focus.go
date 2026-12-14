@@ -937,51 +937,101 @@ func (s *Service) ExportDailyPlannerPDF(ctx context.Context, rc reqctx.RequestCo
 
 	blocks := []codec.DailyPlannerBlock{}
 	schedMin := 0
+	scheduledTaskIDs := map[string]bool{}
 	bRows, err := s.db.ReadExec(ctx).QueryContext(ctx,
-		`SELECT title, start_tick, end_tick, block_kind, color_hex, is_locked FROM tkg_timeblocks
+		`SELECT task_id, title, start_tick, end_tick, block_kind, color_hex, is_locked FROM tkg_timeblocks
 		 WHERE tenant_id = ? AND workspace_id = ? AND day_ymd = ? AND `+visibilityGuardSQL+`
 		 ORDER BY start_tick ASC`,
 		rc.TenantID, rc.WorkspaceID, dayYMD, rc.ActorID, rc.AllowPrivateInt(),
 	)
 	if err == nil {
-		defer bRows.Close()
 		for bRows.Next() {
+			var linkedTaskID sql.NullString
 			var b codec.DailyPlannerBlock
 			var l int
-			if err := bRows.Scan(&b.Title, &b.StartTick, &b.EndTick, &b.BlockKind, &b.ColorHex, &l); err == nil {
+			if err := bRows.Scan(&linkedTaskID, &b.Title, &b.StartTick, &b.EndTick, &b.BlockKind, &b.ColorHex, &l); err == nil {
+				if linkedTaskID.Valid && linkedTaskID.String != "" {
+					scheduledTaskIDs[linkedTaskID.String] = true
+				}
 				b.IsLocked = l == 1
 				schedMin += int(b.EndTick-b.StartTick) * 15
 				blocks = append(blocks, b)
 			}
 		}
+		_ = bRows.Close()
 	}
 
-	tasks := []codec.DailyPlannerTask{}
 	focusMin := 0
+	_ = s.db.ReadExec(ctx).QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(actual_min), 0) FROM tkg_focus_logs
+		 WHERE tenant_id = ? AND workspace_id = ? AND owner_user_id = ? AND focus_status = 'completed' AND work_day_ymd = ?`,
+		rc.TenantID, rc.WorkspaceID, rc.ActorID, dayYMD,
+	).Scan(&focusMin)
+
+	cstLoc := time.FixedZone("CST", 8*3600)
+	type pickedTask struct {
+		id string
+		tk codec.DailyPlannerTask
+	}
+	picked := []pickedTask{}
+	taskFocusFallback := 0
 	tRows, err := s.db.ReadExec(ctx).QueryContext(ctx,
-		`SELECT id, title, status, priority, estimate_min, progress_pct, actual_focus_min FROM tkg_tasks
-		 WHERE tenant_id = ? AND workspace_id = ? AND `+visibilityGuardSQL+`
-		 ORDER BY CASE priority WHEN 'p0' THEN 0 WHEN 'p1' THEN 1 WHEN 'p2' THEN 2 ELSE 3 END, sort_key ASC LIMIT 20`,
+		`SELECT id, title, status, priority, estimate_min, progress_pct, actual_focus_min, plan_day_ymd, due_at_ms
+		 FROM tkg_tasks
+		 WHERE tenant_id = ? AND workspace_id = ? AND status != 'cancelled' AND `+visibilityGuardSQL+`
+		 ORDER BY CASE status WHEN 'done' THEN 1 ELSE 0 END,
+		          CASE priority WHEN 'p0' THEN 0 WHEN 'p1' THEN 1 WHEN 'p2' THEN 2 ELSE 3 END,
+		          sort_key ASC LIMIT 200`,
 		rc.TenantID, rc.WorkspaceID, rc.ActorID, rc.AllowPrivateInt(),
 	)
 	if err == nil {
-		defer tRows.Close()
 		for tRows.Next() {
 			var tid string
 			var tk codec.DailyPlannerTask
-			var fm int
-			if err := tRows.Scan(&tid, &tk.Title, &tk.Status, &tk.Priority, &tk.EstimateMin, &tk.ProgressPct, &fm); err == nil {
-				focusMin += fm
-				cks := s.loadChecklistsSimple(ctx, rc.TenantID, tid)
-				for _, c := range cks {
-					tk.Checklists = append(tk.Checklists, c.title)
-					if c.checked {
-						tk.CheckedCount++
-					}
-				}
-				tasks = append(tasks, tk)
+			var fm, planDay int
+			var dueAtMs sql.NullInt64
+			if err := tRows.Scan(&tid, &tk.Title, &tk.Status, &tk.Priority, &tk.EstimateMin, &tk.ProgressPct, &fm, &planDay, &dueAtMs); err != nil {
+				continue
+			}
+			effYMD := planDay
+			if dueAtMs.Valid && dueAtMs.Int64 > 0 {
+				dt := time.UnixMilli(dueAtMs.Int64).In(cstLoc)
+				effYMD = dt.Year()*10000 + int(dt.Month())*100 + dt.Day()
+			}
+			isToday := (effYMD == dayYMD) || (effYMD > 0 && effYMD < dayYMD && tk.Status != "done") || scheduledTaskIDs[tid]
+			if !isToday {
+				continue
+			}
+			taskFocusFallback += fm
+			picked = append(picked, pickedTask{id: tid, tk: tk})
+			if len(picked) >= 20 {
+				break
 			}
 		}
+		_ = tRows.Close()
+	}
+	if focusMin == 0 && taskFocusFallback > 0 {
+		focusMin = taskFocusFallback
+	}
+
+	ckMap := s.loadChecklistsBatch(ctx, rc.TenantID, rc.WorkspaceID, func() []string {
+		ids := make([]string, len(picked))
+		for i, p := range picked {
+			ids[i] = p.id
+		}
+		return ids
+	}())
+	tasks := make([]codec.DailyPlannerTask, 0, len(picked))
+	for _, p := range picked {
+		tk := p.tk
+		for _, c := range ckMap[p.id] {
+			tk.Checklists = append(tk.Checklists, c.Title)
+			tk.ChecklistItems = append(tk.ChecklistItems, c)
+			if c.Checked {
+				tk.CheckedCount++
+			}
+		}
+		tasks = append(tasks, tk)
 	}
 
 	y, m, d := dayYMD/10000, (dayYMD/100)%100, dayYMD%100
@@ -1097,27 +1147,31 @@ func (s *Service) ImportTasksCSV(ctx context.Context, rc reqctx.RequestContext, 
 	return imported, nil
 }
 
-func (s *Service) loadChecklistsSimple(ctx context.Context, tenantID, taskID string) []struct {
-	title   string
-	checked bool
-} {
-	rows, err := s.db.ReadExec(ctx).QueryContext(ctx, `SELECT title, is_checked FROM tkg_checklists WHERE tenant_id = ? AND task_id = ? ORDER BY sort_key ASC LIMIT 5`, tenantID, taskID)
+func (s *Service) loadChecklistsBatch(ctx context.Context, tenantID, workspaceID string, taskIDs []string) map[string][]codec.DailyPlannerChecklistItem {
+	out := make(map[string][]codec.DailyPlannerChecklistItem, len(taskIDs))
+	if len(taskIDs) == 0 {
+		return out
+	}
+	placeholders := make([]string, len(taskIDs))
+	args := make([]any, 0, len(taskIDs)+2)
+	args = append(args, tenantID, workspaceID)
+	for i, tid := range taskIDs {
+		placeholders[i] = "?"
+		args = append(args, tid)
+	}
+	q := `SELECT task_id, title, is_checked FROM tkg_checklists
+	      WHERE tenant_id = ? AND workspace_id = ? AND task_id IN (` + strings.Join(placeholders, ",") + `)
+	      ORDER BY sort_key ASC`
+	rows, err := s.db.ReadExec(ctx).QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil
+		return out
 	}
 	defer rows.Close()
-	var out []struct {
-		title   string
-		checked bool
-	}
 	for rows.Next() {
-		var t string
-		var c int
-		if err := rows.Scan(&t, &c); err == nil {
-			out = append(out, struct {
-				title   string
-				checked bool
-			}{t, c == 1})
+		var tid, title string
+		var checked int
+		if err := rows.Scan(&tid, &title, &checked); err == nil {
+			out[tid] = append(out[tid], codec.DailyPlannerChecklistItem{Title: title, Checked: checked == 1})
 		}
 	}
 	return out

@@ -1,13 +1,25 @@
-// Dida365 Pomodoro & Stopwatch Focus Timer powered by @tokeny/ui
+// Dida365 Pomodoro & Stopwatch Focus Timer powered by @tokeny/ui (wall-clock persisted across views & tabs)
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input, Segmented, Select } from '@tokeny/ui';
 import { CheckCircle2, Clock, Flame, Pause, Play, RotateCcw, SquareCheck, Timer } from 'lucide-react';
 import { api, ApiError } from '../api';
 import type { FocusOverview, TaskItem } from '../types';
+import {
+  bindFocusTaskIfIdle,
+  computeElapsedSec,
+  focusTimerScopeKey,
+  formatTimerClock,
+  pauseFocusTimer,
+  patchFocusTimer,
+  resetFocusTimer,
+  startFocusTimer,
+  useFocusTimer,
+} from './focusTimerStore';
 import { isDone } from './model';
 
 interface Props {
   workspaceId: string;
+  userId?: string;
   tasks: TaskItem[];
   initialTaskId: string | null;
   onLogged: () => void;
@@ -16,20 +28,25 @@ interface Props {
 
 const PRESETS = [15, 25, 45, 60];
 
-export const FocusView: React.FC<Props> = ({ workspaceId, tasks, initialTaskId, onLogged, onToast }) => {
-  const [mode, setMode] = useState<'pomodoro' | 'stopwatch'>('pomodoro');
-  const [plannedMin, setPlannedMin] = useState(25);
-  const [taskId, setTaskId] = useState<string>(initialTaskId || '');
-  const [running, setRunning] = useState(false);
-  const [elapsedSec, setElapsedSec] = useState(0);
-  const [note, setNote] = useState('');
+export const FocusView: React.FC<Props> = ({
+  workspaceId,
+  userId = 'local',
+  tasks,
+  initialTaskId,
+  onLogged,
+  onToast,
+}) => {
+  const scopeKey = focusTimerScopeKey(userId, workspaceId);
+  const { state: timer, nowMs } = useFocusTimer(scopeKey);
   const [saving, setSaving] = useState(false);
   const [overview, setOverview] = useState<FocusOverview | null>(null);
   const completingRef = useRef(false);
 
   useEffect(() => {
-    if (initialTaskId) setTaskId(initialTaskId);
-  }, [initialTaskId]);
+    if (initialTaskId) {
+      bindFocusTaskIfIdle(scopeKey, initialTaskId);
+    }
+  }, [initialTaskId, scopeKey]);
 
   const loadOverview = useCallback(() => {
     api
@@ -43,24 +60,29 @@ export const FocusView: React.FC<Props> = ({ workspaceId, tasks, initialTaskId, 
   }, [loadOverview]);
 
   const openTasks = useMemo(() => tasks.filter((t) => !isDone(t)), [tasks]);
-  const currentTask = useMemo(() => tasks.find((t) => t.id === taskId) || null, [tasks, taskId]);
+  const currentTask = useMemo(() => tasks.find((t) => t.id === timer.taskId) || null, [tasks, timer.taskId]);
+
+  const running = timer.status === 'running';
+  const paused = timer.status === 'paused';
+  const active = running || paused;
+  const { mm, ss, elapsedSec } = formatTimerClock(timer, nowMs);
 
   const finishSession = useCallback(
     async (minutesOverride?: number) => {
       if (completingRef.current || saving) return;
       completingRef.current = true;
-      setRunning(false);
-      const mins = minutesOverride ?? Math.max(1, Math.round(elapsedSec / 60));
+      const latestElapsed = computeElapsedSec(timer, Date.now());
+      pauseFocusTimer(scopeKey);
+      const mins = minutesOverride ?? Math.max(1, Math.round(latestElapsed / 60));
       setSaving(true);
       try {
         await api.logFocusSession(workspaceId, {
-          taskId: taskId || null,
+          taskId: timer.taskId || null,
           actualMin: mins,
-          mode,
-          noteText: note.trim(),
+          mode: timer.mode,
+          noteText: timer.note.trim(),
         });
-        setElapsedSec(0);
-        setNote('');
+        resetFocusTimer(scopeKey, true);
         onToast(`已记录 ${mins} 分钟专注时长 🎉`, 'success');
         loadOverview();
         onLogged();
@@ -71,29 +93,20 @@ export const FocusView: React.FC<Props> = ({ workspaceId, tasks, initialTaskId, 
         completingRef.current = false;
       }
     },
-    [saving, elapsedSec, workspaceId, taskId, mode, note, onToast, loadOverview, onLogged],
+    [saving, timer, scopeKey, workspaceId, onToast, loadOverview, onLogged],
   );
 
   useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => {
-      setElapsedSec((prev) => {
-        const next = prev + 1;
-        if (mode === 'pomodoro' && next >= plannedMin * 60) {
-          window.setTimeout(() => void finishSession(plannedMin), 0);
-          return plannedMin * 60;
-        }
-        return next;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [running, mode, plannedMin, finishSession]);
+    if (running && timer.mode === 'pomodoro' && elapsedSec >= timer.plannedMin * 60) {
+      void finishSession(timer.plannedMin);
+    }
+  }, [running, timer.mode, timer.plannedMin, elapsedSec, finishSession]);
 
-  const totalSec = mode === 'pomodoro' ? plannedMin * 60 : Math.max(1500, elapsedSec);
-  const displaySec = mode === 'pomodoro' ? Math.max(0, plannedMin * 60 - elapsedSec) : elapsedSec;
-  const mm = String(Math.floor(displaySec / 60)).padStart(2, '0');
-  const ss = String(displaySec % 60).padStart(2, '0');
-  const progress = mode === 'pomodoro' ? Math.min(1, elapsedSec / (plannedMin * 60)) : (elapsedSec % 1500) / 1500;
+  const totalSec = timer.mode === 'pomodoro' ? timer.plannedMin * 60 : Math.max(1500, elapsedSec);
+  const progress =
+    timer.mode === 'pomodoro'
+      ? Math.min(1, elapsedSec / Math.max(1, timer.plannedMin * 60))
+      : (elapsedSec % 1500) / 1500;
 
   const radius = 98;
   const circum = 2 * Math.PI * radius;
@@ -101,19 +114,17 @@ export const FocusView: React.FC<Props> = ({ workspaceId, tasks, initialTaskId, 
 
   return (
     <div className="tg-focus-layout">
-      {/* Left: Interactive Pomodoro / Stopwatch Dial */}
       <div className="tg-card-box tg-focus-dial-card">
         <Segmented
           size="sm"
-          value={mode}
+          value={timer.mode}
           onValueChange={(next) => {
-            if (running || elapsedSec > 0) return;
-            setMode(next as 'pomodoro' | 'stopwatch');
-            setElapsedSec(0);
+            if (active) return;
+            patchFocusTimer(scopeKey, { mode: next as 'pomodoro' | 'stopwatch' });
           }}
           options={[
-            { value: 'pomodoro', label: '番茄倒计时', disabled: running || elapsedSec > 0 },
-            { value: 'stopwatch', label: '正计时', disabled: running || elapsedSec > 0 },
+            { value: 'pomodoro', label: '番茄倒计时', disabled: active },
+            { value: 'stopwatch', label: '正计时', disabled: active },
           ]}
         />
 
@@ -121,16 +132,15 @@ export const FocusView: React.FC<Props> = ({ workspaceId, tasks, initialTaskId, 
           <Select
             size="sm"
             aria-label="选择专注任务"
-            value={taskId}
+            value={timer.taskId}
             options={[
               { value: '', label: '自由专注（不绑定具体任务）' },
               ...openTasks.map((t) => ({ value: t.id, label: `🎯 ${t.title}` })),
             ]}
-            onValueChange={(next) => setTaskId(next ?? '')}
+            onValueChange={(next) => patchFocusTimer(scopeKey, { taskId: next ?? '' })}
           />
         </div>
 
-        {/* Circular SVG Ring */}
         <div className="tg-focus-ring-wrap">
           <svg width={236} height={236} viewBox="0 0 236 236">
             <circle cx="118" cy="118" r={radius} fill="none" stroke="var(--tg-border)" strokeWidth="10" />
@@ -149,23 +159,23 @@ export const FocusView: React.FC<Props> = ({ workspaceId, tasks, initialTaskId, 
             />
           </svg>
           <div className="tg-focus-ring-center">
-            <div className="tg-focus-digits">
+            <div className="tg-focus-digits" data-testid="focus-timer-digits">
               {mm}:{ss}
             </div>
-            <div className="tg-focus-sub">
-              {running ? '专注心流中…' : elapsedSec > 0 ? '已暂停' : currentTask ? '准备投入当前任务' : '准备开始专注'}
+            <div className="tg-focus-sub" data-testid="focus-timer-status">
+              {running ? '专注心流中…' : paused ? '已暂停' : currentTask ? '准备投入当前任务' : '准备开始专注'}
             </div>
           </div>
         </div>
 
-        {mode === 'pomodoro' && !running && elapsedSec === 0 && (
+        {timer.mode === 'pomodoro' && !active && (
           <div className="flex flex-wrap justify-center gap-1.5">
             {PRESETS.map((m) => (
               <button
                 key={m}
                 type="button"
-                className={`tg-preset-chip${plannedMin === m ? ' active' : ''}`}
-                onClick={() => setPlannedMin(m)}
+                className={`tg-preset-chip${timer.plannedMin === m ? ' active' : ''}`}
+                onClick={() => patchFocusTimer(scopeKey, { plannedMin: m })}
               >
                 {m} 分钟
               </button>
@@ -176,20 +186,21 @@ export const FocusView: React.FC<Props> = ({ workspaceId, tasks, initialTaskId, 
         <Input
           wrapperClassName="w-full max-w-[340px]"
           placeholder="专注备注（可选，如：完成核心接口联调）"
-          value={note}
+          value={timer.note}
           maxLength={200}
-          onChange={(e) => setNote(e.target.value)}
+          onChange={(e) => patchFocusTimer(scopeKey, { note: e.target.value })}
         />
 
         <div className="flex flex-wrap items-center justify-center gap-2.5">
-          {!running && elapsedSec === 0 ? (
+          {!active ? (
             <>
               <Button
                 variant="primary"
                 size="lg"
                 shape="pill"
+                data-testid="focus-start-btn"
                 leadingIcon={<Play size={15} />}
-                onClick={() => setRunning(true)}
+                onClick={() => startFocusTimer(scopeKey)}
               >
                 开始专注
               </Button>
@@ -200,9 +211,9 @@ export const FocusView: React.FC<Props> = ({ workspaceId, tasks, initialTaskId, 
                 loading={saving}
                 leadingIcon={<CheckCircle2 size={14} />}
                 title="快速补记一个已完成的番茄钟"
-                onClick={() => void finishSession(plannedMin)}
+                onClick={() => void finishSession(timer.plannedMin)}
               >
-                快速记 {plannedMin}m
+                快速记 {timer.plannedMin}m
               </Button>
             </>
           ) : (
@@ -211,8 +222,9 @@ export const FocusView: React.FC<Props> = ({ workspaceId, tasks, initialTaskId, 
                 variant="primary"
                 size="md"
                 shape="pill"
+                data-testid="focus-toggle-btn"
                 leadingIcon={running ? <Pause size={15} /> : <Play size={15} />}
-                onClick={() => setRunning((r) => !r)}
+                onClick={() => (running ? pauseFocusTimer(scopeKey) : startFocusTimer(scopeKey))}
               >
                 {running ? '暂停' : '继续'}
               </Button>
@@ -220,6 +232,7 @@ export const FocusView: React.FC<Props> = ({ workspaceId, tasks, initialTaskId, 
                 variant="soft"
                 size="md"
                 shape="pill"
+                data-testid="focus-finish-btn"
                 loading={saving}
                 leadingIcon={<SquareCheck size={15} />}
                 onClick={() => void finishSession()}
@@ -230,11 +243,9 @@ export const FocusView: React.FC<Props> = ({ workspaceId, tasks, initialTaskId, 
                 variant="secondary"
                 size="md"
                 shape="pill"
+                data-testid="focus-reset-btn"
                 leadingIcon={<RotateCcw size={14} />}
-                onClick={() => {
-                  setRunning(false);
-                  setElapsedSec(0);
-                }}
+                onClick={() => resetFocusTimer(scopeKey)}
               >
                 放弃本次
               </Button>
@@ -248,7 +259,6 @@ export const FocusView: React.FC<Props> = ({ workspaceId, tasks, initialTaskId, 
         )}
       </div>
 
-      {/* Right: Focus Statistics & Recent Session Timeline */}
       <div className="flex min-w-0 flex-col gap-3.5">
         <div className="tg-stat-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
           <div className="tg-stat-card">

@@ -37,6 +37,11 @@ type DailyPlannerBlock struct {
 	IsLocked  bool
 }
 
+type DailyPlannerChecklistItem struct {
+	Title   string
+	Checked bool
+}
+
 type DailyPlannerTask struct {
 	Title          string
 	Status         string
@@ -46,6 +51,7 @@ type DailyPlannerTask struct {
 	PhaseGridBadge string // e.g. "PRJ-CORE · 关键路径"
 	Checklists     []string
 	CheckedCount   int
+	ChecklistItems []DailyPlannerChecklistItem
 }
 
 // WeeklyReportInput describes an A4 landscape Team Weekly Execution Report PDF.
@@ -245,13 +251,53 @@ func RenderDailyPlannerPDF(ctx context.Context, fonts *FontRegistry, in DailyPla
 	cv.text(true, 10.5, colRightX, gridTopY+10, 0.06, 0.09, 0.16, "今日核心行动清单与子步骤")
 
 	curY := gridTopY - 8
+	if len(in.Tasks) == 0 {
+		cv.fillRect(colRightX, curY-42, colRightW, 42, 0.98, 0.98, 0.99)
+		cv.strokeRect(colRightX, curY-42, colRightW, 42, 0.87, 0.90, 0.94, 0.6)
+		cv.text(false, 8.5, colRightX+14, curY-24, 0.45, 0.52, 0.61, "今日暂无排期或到期的行动任务")
+	}
 	for idx, tk := range in.Tasks {
 		if curY < margin+42 || idx >= 18 {
 			break
 		}
-		cardH := 36.0 + float64(minInt(len(tk.Checklists), 3))*12.5
+		items := tk.ChecklistItems
+		if len(items) == 0 && len(tk.Checklists) > 0 {
+			items = make([]DailyPlannerChecklistItem, len(tk.Checklists))
+			for ci, title := range tk.Checklists {
+				items[ci] = DailyPlannerChecklistItem{Title: title, Checked: ci < tk.CheckedCount}
+			}
+		}
+		const maxStepsPerTask = 8
+		shownSteps := minInt(len(items), maxStepsPerTask)
+		extraSteps := len(items) - shownSteps
+		extraLine := 0
+		if extraSteps > 0 {
+			extraLine = 1
+		}
+		cardH := 36.0 + float64(shownSteps+extraLine)*12.5
+		if shownSteps > 0 {
+			cardH += 4.0
+		}
 		if curY-cardH < margin+28 {
-			break
+			availLines := int((curY - (margin + 28) - 40.0) / 12.5)
+			if availLines < 0 {
+				break
+			}
+			if availLines < shownSteps {
+				shownSteps = availLines
+				extraSteps = len(items) - shownSteps
+				extraLine = 0
+				if extraSteps > 0 && curY-(36.0+float64(shownSteps+1)*12.5+4.0) >= margin+28 {
+					extraLine = 1
+				}
+				cardH = 36.0 + float64(shownSteps+extraLine)*12.5
+				if shownSteps+extraLine > 0 {
+					cardH += 4.0
+				}
+			}
+			if curY-cardH < margin+28 {
+				break
+			}
 		}
 		cv.fillRect(colRightX, curY-cardH, colRightW, cardH, 1.0, 1.0, 1.0)
 		cv.strokeRect(colRightX, curY-cardH, colRightW, cardH, 0.87, 0.90, 0.94, 0.6)
@@ -263,22 +309,38 @@ func RenderDailyPlannerPDF(ctx context.Context, fonts *FontRegistry, in DailyPla
 
 		cv.text(true, 9.0, colRightX+33, curY-13.5, 0.06, 0.09, 0.16, truncateRunes(tk.Title, 24))
 		metaLine := fmt.Sprintf("[%s]  预估 %dm  进度 %d%%", statusCN(tk.Status), tk.EstimateMin, tk.ProgressPct)
+		if len(items) > 0 {
+			doneSub := 0
+			for _, it := range items {
+				if it.Checked {
+					doneSub++
+				}
+			}
+			metaLine += fmt.Sprintf("  子步骤 %d/%d", doneSub, len(items))
+		}
 		if tk.PhaseGridBadge != "" {
-			metaLine += "  · " + truncateRunes(tk.PhaseGridBadge, 16)
+			metaLine += "  · " + truncateRunes(tk.PhaseGridBadge, 14)
 		}
 		cv.text(false, 7.4, colRightX+8, curY-27, 0.40, 0.46, 0.56, metaLine)
 
-		ckY := curY - 40
-		for ci, ck := range tk.Checklists {
-			if ci >= 3 {
-				break
+		ckY := curY - 41
+		for ci := 0; ci < shownSteps; ci++ {
+			it := items[ci]
+			boxX := colRightX + 10
+			boxY := ckY - 0.5
+			if it.Checked {
+				cv.fillRect(boxX, boxY, 6.2, 6.2, 0.31, 0.27, 0.90)
+				cv.line(boxX+1.4, boxY+3.1, boxX+2.7, boxY+1.6, 1.0, 1.0, 1.0, 0.9)
+				cv.line(boxX+2.7, boxY+1.6, boxX+4.9, boxY+4.7, 1.0, 1.0, 1.0, 0.9)
+				cv.text(false, 7.6, colRightX+20, ckY, 0.52, 0.58, 0.66, truncateRunes(it.Title, 26))
+			} else {
+				cv.strokeRect(boxX, boxY, 6.2, 6.2, 0.58, 0.64, 0.72, 0.7)
+				cv.text(false, 7.6, colRightX+20, ckY, 0.20, 0.25, 0.33, truncateRunes(it.Title, 26))
 			}
-			mark := "○ "
-			if ci < tk.CheckedCount {
-				mark = "✓ "
-			}
-			cv.text(false, 7.6, colRightX+12, ckY, 0.25, 0.32, 0.42, mark+truncateRunes(ck, 28))
 			ckY -= 12.5
+		}
+		if extraLine > 0 {
+			cv.text(false, 7.2, colRightX+20, ckY, 0.50, 0.56, 0.64, fmt.Sprintf("... 另有 %d 项子步骤", extraSteps))
 		}
 		curY -= cardH + 7
 	}

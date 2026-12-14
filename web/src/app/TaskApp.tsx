@@ -67,6 +67,12 @@ import { AddTaskBar, type AddOptions } from './AddTaskBar';
 import { BoardView, buildColumns } from './BoardView';
 import { CalendarView } from './CalendarView';
 import { FocusView } from './FocusView';
+import {
+  bindFocusTaskIfIdle,
+  focusTimerScopeKey,
+  formatTimerClock,
+  useFocusTimer,
+} from './focusTimerStore';
 import { HabitsView } from './HabitsView';
 import { MatrixView } from './MatrixView';
 import {
@@ -467,13 +473,21 @@ const TaskAppInner: React.FC<InnerProps> = ({
     }
   }, [showDetailPane, handleCloseDetail, visibleTasks, canDockPermanentDetail, selectTask]);
 
+  const focusScopeKey = focusTimerScopeKey(boot.user?.id || 'local', workspace.id);
+  const { state: activeFocusTimer, nowMs: focusNowMs } = useFocusTimer(focusScopeKey);
+  const focusClock = useMemo(
+    () => formatTimerClock(activeFocusTimer, focusNowMs),
+    [activeFocusTimer, focusNowMs],
+  );
+
   const startFocusForTask = useCallback(
     (t: TaskItem) => {
+      bindFocusTaskIfIdle(focusScopeKey, t.id);
       setFocusTaskId(t.id);
       setQuery('');
       updateParams({ mod: 'focus', task: null });
     },
-    [updateParams],
+    [focusScopeKey, updateParams],
   );
 
   /* ---------- Template deep-link (?tpl=slug) ---------- */
@@ -1132,6 +1146,21 @@ const TaskAppInner: React.FC<InnerProps> = ({
         }
         topbarRight={
           <div className="flex items-center gap-1.5">
+            {module !== 'focus' && activeFocusTimer.status !== 'idle' && (
+              <button
+                type="button"
+                data-testid="topbar-focus-pill"
+                title={activeFocusTimer.status === 'running' ? '番茄专注进行中，点击返回' : '番茄专注已暂停，点击返回'}
+                onClick={() => selectModule('focus')}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-brand/35 bg-brand-soft px-2.5 text-xs font-semibold tabular-nums text-brand transition-colors hover:bg-brand/15 cursor-pointer"
+              >
+                <Timer size={13} className={activeFocusTimer.status === 'running' ? 'animate-pulse' : 'opacity-75'} />
+                <span>
+                  {activeFocusTimer.status === 'paused' ? '已暂停 ' : ''}
+                  {focusClock.mm}:{focusClock.ss}
+                </span>
+              </button>
+            )}
             {isCompact && (
               <IconButton
                 size="sm"
@@ -1437,6 +1466,7 @@ const TaskAppInner: React.FC<InnerProps> = ({
             ) : !searching && module === 'focus' ? (
               <FocusView
                 workspaceId={workspace.id}
+                userId={boot.user?.id || 'local'}
                 tasks={spaceAllTasks}
                 initialTaskId={focusTaskId}
                 onLogged={() => void store.reload()}
