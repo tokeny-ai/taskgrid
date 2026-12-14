@@ -255,7 +255,14 @@ func (s *Service) Bootstrap(ctx context.Context, sessionToken, clientIP string) 
 func (s *Service) AuthenticateHTTP(ctx context.Context, sessionToken, bearerToken, clientIP string) (reqctx.RequestContext, error) {
 	nowMs := time.Now().UnixMilli()
 	if bearerToken != "" {
-		rawKey := strings.TrimSpace(strings.TrimPrefix(bearerToken, "Bearer "))
+		trimmedAuth := strings.TrimSpace(bearerToken)
+		rawKey := trimmedAuth
+		if len(trimmedAuth) >= 7 && strings.EqualFold(trimmedAuth[:7], "Bearer ") {
+			rawKey = strings.TrimSpace(trimmedAuth[7:])
+		}
+		if strings.HasPrefix(rawKey, "tkg_oa_") {
+			return s.authenticateOAuthAccessToken(ctx, rawKey, clientIP, nowMs)
+		}
 		if !strings.HasPrefix(rawKey, "tkg_key_") {
 			return reqctx.RequestContext{}, errs.New(401, "TKG_AUTH_UNAUTHORIZED", "INVALID_API_KEY", "API 密钥格式无效", false)
 		}
@@ -327,6 +334,49 @@ func (s *Service) AuthenticateHTTP(ctx context.Context, sessionToken, bearerToke
 		}, nil
 	}
 	return reqctx.RequestContext{}, errs.New(401, "TKG_AUTH_UNAUTHORIZED", "SESSION_REQUIRED", "请先登录事格账号", false)
+}
+
+func (s *Service) authenticateOAuthAccessToken(ctx context.Context, rawToken, clientIP string, nowMs int64) (reqctx.RequestContext, error) {
+	tokHash := crypto.SHA256HexString(rawToken)
+	var tokID, tenantID, userID, wsID, scopesRaw string
+	var expMs int64
+	err := s.db.ReadExec(ctx).QueryRowContext(ctx,
+		`SELECT id, tenant_id, user_id, workspace_id, scopes, access_expires_at_ms
+		 FROM tkg_oauth_tokens WHERE access_token_hash = ? AND revoked_at_ms IS NULL`,
+		tokHash,
+	).Scan(&tokID, &tenantID, &userID, &wsID, &scopesRaw, &expMs)
+	if err != nil {
+		return reqctx.RequestContext{}, errs.New(401, "TKG_AUTH_UNAUTHORIZED", "OAUTH_TOKEN_INVALID", "OAuth 访问令牌无效或已撤销", false)
+	}
+	if expMs <= nowMs {
+		return reqctx.RequestContext{}, errs.New(401, "TKG_AUTH_UNAUTHORIZED", "OAUTH_TOKEN_EXPIRED", "OAuth 访问令牌已过期", false)
+	}
+	scopes := strings.Fields(scopesRaw)
+	pType := reqctx.PrincipalAPIKey
+	for _, sc := range scopes {
+		if sc == "mcp:invoke" {
+			pType = reqctx.PrincipalMCPAgent
+			break
+		}
+	}
+	return reqctx.RequestContext{
+		TenantID:          tenantID,
+		WorkspaceID:       wsID,
+		ActorID:           userID,
+		PrincipalType:     pType,
+		KeyID:             tokID,
+		AllowedScopes:     scopes,
+		AllowPrivateVault: false,
+		ClientIP:          clientIP,
+	}, nil
+}
+
+func (s *Service) AuthenticateBearerOnly(ctx context.Context, authHeader, clientIP string) (reqctx.RequestContext, error) {
+	trimmed := strings.TrimSpace(authHeader)
+	if len(trimmed) < 8 || !strings.EqualFold(trimmed[:7], "Bearer ") {
+		return reqctx.RequestContext{}, errs.New(401, "TKG_AUTH_UNAUTHORIZED", "BEARER_REQUIRED", "请提供有效的 Bearer 访问令牌", false)
+	}
+	return s.AuthenticateHTTP(ctx, "", trimmed, clientIP)
 }
 
 // AuthorizeWorkspace verifies active workspace membership, single-workspace API key binding, and role ∩ key scope.

@@ -21,6 +21,7 @@ import (
 	"taskgrid/internal/platform/db"
 	"taskgrid/internal/platform/errs"
 	"taskgrid/internal/platform/id"
+	"taskgrid/internal/platform/oauth21"
 	"taskgrid/internal/platform/reqctx"
 	"taskgrid/internal/service/ai"
 	"taskgrid/internal/service/auth"
@@ -43,6 +44,7 @@ type Server struct {
 	hub        *collab.Hub
 	webFS     fs.FS
 	mux       *http.ServeMux
+	oauth     *oauth21.Server
 	startedAt time.Time
 }
 
@@ -64,6 +66,7 @@ func New(
 		mux:       http.NewServeMux(),
 		startedAt: time.Now(),
 	}
+	s.oauth = s.initOAuth21()
 	s.registerRoutes()
 	return s
 }
@@ -1277,21 +1280,8 @@ func (s *Server) registerRoutes() {
 		errs.WriteSuccess(w, r, 200, map[string]any{"saved": true})
 	}))
 
-	s.mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
-		rc, err := s.authenticate(r)
-		if err != nil {
-			errs.WriteError(w, r, err)
-			return
-		}
-		if rc.WorkspaceID != "" {
-			rc, err = s.auth.AuthorizeWorkspace(r.Context(), rc, rc.WorkspaceID, "mcp:invoke")
-			if err != nil {
-				errs.WriteError(w, r, err)
-				return
-			}
-		}
-		s.ai.HandleMCP(w, r, rc)
-	})
+s.registerOAuth21Routes()
+	s.mux.HandleFunc("/mcp", s.handleMCP)
 
 	// 9. Governance: Audit Chain, Team Members, Invite Links & Atomic Team-Only Offboarding
 	s.mux.HandleFunc("GET /api/v1/users/search", func(w http.ResponseWriter, r *http.Request) {
@@ -1462,7 +1452,7 @@ func (s *Server) registerRoutes() {
 }
 
 func (s *Server) serveSPA(w http.ResponseWriter, r *http.Request) {
-	if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/ws/") {
+	if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/ws/") || strings.HasPrefix(r.URL.Path, "/.well-known/") || strings.HasPrefix(r.URL.Path, "/oauth/") {
 		errs.WriteError(w, r, errs.New(404, "TKG_HTTP_NOT_FOUND", "ROUTE_NOT_FOUND", "请求的接口不存在", false))
 		return
 	}

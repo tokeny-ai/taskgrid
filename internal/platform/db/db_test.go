@@ -41,9 +41,10 @@ func TestMigrateUp_All30TablesAndDualEngineDDLParity(t *testing.T) {
 		}
 		tables = append(tables, name)
 	}
-	if len(tables) != 34 {
-		t.Fatalf("expected exactly 34 tkg_* physical tables, got %d: %v", len(tables), tables)
+	if len(tables) != 37 {
+		t.Fatalf("expected exactly 37 tkg_* physical tables, got %d: %v", len(tables), tables)
 	}
+
 
 	// Verify MySQL 8.0 DDL structural invariants across all migrations
 	createTableRe := regexp.MustCompile(`(?i)CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(tkg_[a-z0-9_]+)`)
@@ -65,7 +66,8 @@ func TestMigrateUp_All30TablesAndDualEngineDDLParity(t *testing.T) {
 		}
 	}
 	// +1 for tkg_schema_migrations created in MigrateUp bootstrap
-	if len(mysqlTables)+1 != 34 {
-		t.Fatalf("expected 33 step MySQL tables + 1 bootstrap = 34, got %d + 1", len(mysqlTables))
+	if len(mysqlTables) != 36 {
+		t.Fatalf("expected 36 step MySQL tables + 1 bootstrap = 37, got %d + 1", len(mysqlTables))
 	}
+
 }

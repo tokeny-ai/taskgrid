@@ -981,6 +981,11 @@ func (s *Service) HandleMCP(w http.ResponseWriter, r *http.Request, rc reqctx.Re
 			"serverInfo":      map[string]string{"name": "taskgrid-mcp", "version": "1.1.0"},
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 		})
+	case "notifications/initialized":
+		w.WriteHeader(http.StatusAccepted)
+		return
+	case "ping":
+		writeRPC(map[string]any{})
 	case "tools/list":
 		writeRPC(map[string]any{
 			"tools": []map[string]any{
@@ -1034,6 +1039,10 @@ func (s *Service) HandleMCP(w http.ResponseWriter, r *http.Request, rc reqctx.Re
 			writeRPC(map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": "unknown tool"}}})
 		}
 	default:
+		if strings.HasPrefix(rpc.Method, "notifications/") {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": rpc.ID, "error": map[string]any{"code": -32601, "message": "Method not found"}})
 	}
