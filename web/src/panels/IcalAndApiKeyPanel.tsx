@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Badge, Button, Checkbox, ConfirmDialog, IconButton, Select } from '@tokeny/ui';
+import { Badge, Button, Checkbox, ConfirmDialog, ConnectTokenyButton, IconButton, Select } from '@tokeny/ui';
 import { Calendar, Check, Copy, KeyRound, Plus, Shield, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../api';
 import type { APIKeyItem, ICalFeed } from '../types';
@@ -109,6 +109,7 @@ export const IcalAndApiKeyPanel: React.FC<Props> = ({ workspaceId, onToast }) =>
 
   return (
     <div className="flex flex-col gap-5">
+      <ConnectTokenyButton appId="taskgrid" variant="card" />
       {/* Section 1: Read-only .ics Calendar Feeds */}
       <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
         <div className="flex items-center gap-2">

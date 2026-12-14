@@ -2,6 +2,7 @@ import React from 'react';
 import {
   AdaptiveSheet,
   AppSwitcher,
+  ConnectTokenyButton,
   CreditsPill,
   DEFAULT_POINTS_PER_CREDIT,
   SsoLoginGate as UiSsoLoginGate,
@@ -92,12 +93,15 @@ export const TokenyCreditsPill: React.FC<{
       : DEFAULT_POINTS_PER_CREDIT;
 
   return (
-    <CreditsPill
-      points={points}
-      pointsPerCredit={pointsPerCredit}
-      href={rechargeUrl}
-      testId="tokeny-credits-pill"
-    />
+    <span className="inline-flex items-center gap-2">
+      <ConnectTokenyButton appId="taskgrid" className="hidden lg:inline-flex" />
+      <CreditsPill
+        points={points}
+        pointsPerCredit={pointsPerCredit}
+        href={rechargeUrl}
+        testId="tokeny-credits-pill"
+      />
+    </span>
   );
 };
 
