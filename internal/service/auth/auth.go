@@ -359,6 +359,9 @@ func (s *Service) authenticateOAuthAccessToken(ctx context.Context, rawToken, cl
 			break
 		}
 	}
+	// OAuth 2.1 tokens are explicitly authorized by the signed-in user for a single chosen workspace
+	// (including their personal workspace where all tasks have visibility='private'). SQL visibility
+	// guards always enforce owner_user_id = rc.ActorID so another user's private items are never exposed.
 	return reqctx.RequestContext{
 		TenantID:          tenantID,
 		WorkspaceID:       wsID,
@@ -366,7 +369,7 @@ func (s *Service) authenticateOAuthAccessToken(ctx context.Context, rawToken, cl
 		PrincipalType:     pType,
 		KeyID:             tokID,
 		AllowedScopes:     scopes,
-		AllowPrivateVault: false,
+		AllowPrivateVault: true,
 		ClientIP:          clientIP,
 	}, nil
 }

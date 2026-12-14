@@ -233,11 +233,39 @@ func TestOAuth21AndMCPFullFlow(t *testing.T) {
 	if rPing.StatusCode != 200 {
 		t.Fatalf("mcp ping failed: %d", rPing.StatusCode)
 	}
+	// 7b. Create private tasks for today & tomorrow via OAuth MCP quick_create_task, then query with list_tasks (all/today/tomorrow) and update_task
+	rCreateToday := callMCP(`{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"quick_create_task","arguments":{"title":"今日私密待办_hhhh","planDay":"today","priority":"p1"}}}`)
+	createTodayBody, _ := io.ReadAll(rCreateToday.Body)
+	rCreateToday.Body.Close()
+	if rCreateToday.StatusCode != 200 || !strings.Contains(string(createTodayBody), "今日私密待办_hhhh") || strings.Contains(string(createTodayBody), `"isError":true`) {
+		t.Fatalf("mcp quick_create_task today failed: %d %s", rCreateToday.StatusCode, string(createTodayBody))
+	}
+	rCreateTom := callMCP(`{"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"quick_create_task","arguments":{"title":"明日会议_去海开会","planDay":"tomorrow","priority":"p1"}}}`)
+	createTomBody, _ := io.ReadAll(rCreateTom.Body)
+	rCreateTom.Body.Close()
+	if rCreateTom.StatusCode != 200 || !strings.Contains(string(createTomBody), "明日会议_去海开会") {
+		t.Fatalf("mcp quick_create_task tomorrow failed: %d %s", rCreateTom.StatusCode, string(createTomBody))
+	}
+
 	rList := callMCP(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_tasks","arguments":{}}}`)
 	listBody, _ := io.ReadAll(rList.Body)
 	rList.Body.Close()
-	if rList.StatusCode != 200 || !strings.Contains(string(listBody), `tasks`) {
-		t.Fatalf("mcp list_tasks failed: %d %s", rList.StatusCode, string(listBody))
+	if rList.StatusCode != 200 || !strings.Contains(string(listBody), "今日私密待办_hhhh") || !strings.Contains(string(listBody), "明日会议_去海开会") {
+		t.Fatalf("mcp list_tasks expected both private tasks, got %d %s", rList.StatusCode, string(listBody))
+	}
+
+	rListToday := callMCP(`{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"list_tasks","arguments":{"day":"today"}}}`)
+	listTodayBody, _ := io.ReadAll(rListToday.Body)
+	rListToday.Body.Close()
+	if rListToday.StatusCode != 200 || !strings.Contains(string(listTodayBody), "今日私密待办_hhhh") || strings.Contains(string(listTodayBody), "明日会议_去海开会") {
+		t.Fatalf("mcp list_tasks day=today mismatch: %d %s", rListToday.StatusCode, string(listTodayBody))
+	}
+
+	rListTom := callMCP(`{"jsonrpc":"2.0","id":34,"method":"tools/call","params":{"name":"list_tasks","arguments":{"day":"tomorrow"}}}`)
+	listTomBody, _ := io.ReadAll(rListTom.Body)
+	rListTom.Body.Close()
+	if rListTom.StatusCode != 200 || !strings.Contains(string(listTomBody), "明日会议_去海开会") || strings.Contains(string(listTomBody), "今日私密待办_hhhh") {
+		t.Fatalf("mcp list_tasks day=tomorrow mismatch: %d %s", rListTom.StatusCode, string(listTomBody))
 	}
 
 

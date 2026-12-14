@@ -989,9 +989,67 @@ func (s *Service) HandleMCP(w http.ResponseWriter, r *http.Request, rc reqctx.Re
 	case "tools/list":
 		writeRPC(map[string]any{
 			"tools": []map[string]any{
-				{"name": "list_tasks", "description": "列出当前绑定空间的可见任务（默认屏蔽私密空间）", "inputSchema": map[string]any{"type": "object"}},
-				{"name": "quick_create_task", "description": "使用中英双语自然语言快录创建任务", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"quickInput": map[string]string{"type": "string"}}, "required": []string{"quickInput"}}},
-				{"name": "auto_timebox_preview", "description": "基于 15 分钟时间块引擎预览今日自动排程方案（Dry-Run）", "inputSchema": map[string]any{"type": "object"}},
+				{
+					"name":        "list_tasks",
+					"description": "列出当前绑定工作空间的待办与任务详情（含计划日期、截止时间、清单、标签、备注与子步骤）。支持按日期（today/tomorrow/week/YYYY-MM-DD/all）、状态或关键字筛选。",
+					"inputSchema": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"day":     map[string]string{"type": "string", "description": "日期筛选：all（默认全部）、today（今日）、tomorrow（明日）、week（未来7天）或 YYYY-MM-DD"},
+							"status":  map[string]string{"type": "string", "description": "状态筛选：open（默认未完成）、done（已完成）、all（全部）"},
+							"keyword": map[string]string{"type": "string", "description": "按任务标题、备注或标签关键字筛选"},
+							"limit":   map[string]string{"type": "integer", "description": "最多返回条数（默认 50，上限 100）"},
+						},
+					},
+				},
+				{
+					"name":        "quick_create_task",
+					"description": "使用中英双语自然语言快录（如“明天下午3点 去海开会 ~45m !p1 #会议”）或结构化参数在当前空间创建任务。",
+					"inputSchema": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"quickInput":  map[string]string{"type": "string", "description": "自然语言快录文本，自动识别日期、优先级、估时与 #标签"},
+							"title":       map[string]string{"type": "string", "description": "任务标题（与 quickInput 二选一）"},
+							"priority":    map[string]string{"type": "string", "description": "优先级：p0 / p1 / p2 / p3"},
+							"planDay":     map[string]string{"type": "string", "description": "计划日期 YYYY-MM-DD 或 today / tomorrow"},
+							"estimateMin": map[string]string{"type": "integer", "description": "预估时长（分钟）"},
+							"notes":       map[string]string{"type": "string", "description": "备注说明"},
+							"listId":      map[string]string{"type": "string", "description": "可选目标清单 ID"},
+						},
+					},
+				},
+				{
+					"name":        "update_task",
+					"description": "更新指定任务的状态（如标为已完成 done / 进行中 doing / 待办 todo）、标题、优先级、计划日期或备注。",
+					"inputSchema": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"taskId":   map[string]string{"type": "string", "description": "任务 ID（来自 list_tasks）"},
+							"status":   map[string]string{"type": "string", "description": "新状态：triage / todo / doing / blocked / done / cancelled"},
+							"title":    map[string]string{"type": "string", "description": "新标题"},
+							"priority": map[string]string{"type": "string", "description": "新优先级：p0 / p1 / p2 / p3"},
+							"planDay":  map[string]string{"type": "string", "description": "新计划日期 YYYY-MM-DD（传空字符串清除）"},
+							"notes":    map[string]string{"type": "string", "description": "新备注"},
+						},
+						"required": []string{"taskId"},
+					},
+				},
+				{
+					"name":        "list_timeblocks",
+					"description": "列出当前绑定空间已排程的 15 分钟专注时间块（默认今天起 3 天）。",
+					"inputSchema": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"day":  map[string]string{"type": "string", "description": "起始日期：today（默认）、tomorrow 或 YYYY-MM-DD"},
+							"days": map[string]string{"type": "integer", "description": "查询天数（1..7，默认 3）"},
+						},
+					},
+				},
+				{
+					"name":        "auto_timebox_preview",
+					"description": "基于 15 分钟时间块引擎预览今日及未来 3 天自动排程方案（Dry-Run，不修改数据）。",
+					"inputSchema": map[string]any{"type": "object"},
+				},
 			},
 		})
 	case "tools/call":
@@ -1003,25 +1061,48 @@ func (s *Service) HandleMCP(w http.ResponseWriter, r *http.Request, rc reqctx.Re
 				writeRPC(map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": "缺少 task:read 读取权限"}}})
 				return
 			}
-			snap, err := s.focus.BuildColumnarSnapshot(r.Context(), rc)
+			out, err := s.mcpListTasks(r.Context(), rc, args)
 			if err != nil {
 				writeRPC(map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": errs.AsError(err).Message}}})
 				return
 			}
-			b, _ := json.Marshal(map[string]any{"strings": snap.Strings, "lists": snap.Lists, "baseEpochSec": snap.BaseEpochSec, "tasks": snap.Tasks})
+			b, _ := json.Marshal(out)
 			writeRPC(map[string]any{"content": []map[string]string{{"type": "text", "text": string(b)}}})
 		case "quick_create_task":
 			if !rc.HasScope("task:write") {
 				writeRPC(map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": "缺少 task:write 写入权限"}}})
 				return
 			}
-			qi, _ := args["quickInput"].(string)
-			tk, err := s.tasks.CreateTask(r.Context(), rc, task.CreateTaskInput{QuickInput: qi, Visibility: "team"})
+			tk, err := s.mcpCreateTask(r.Context(), rc, args)
 			if err != nil {
 				writeRPC(map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": errs.AsError(err).Message}}})
 				return
 			}
 			b, _ := json.Marshal(tk)
+			writeRPC(map[string]any{"content": []map[string]string{{"type": "text", "text": string(b)}}})
+		case "update_task":
+			if !rc.HasScope("task:write") {
+				writeRPC(map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": "缺少 task:write 写入权限"}}})
+				return
+			}
+			tk, err := s.mcpUpdateTask(r.Context(), rc, args)
+			if err != nil {
+				writeRPC(map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": errs.AsError(err).Message}}})
+				return
+			}
+			b, _ := json.Marshal(tk)
+			writeRPC(map[string]any{"content": []map[string]string{{"type": "text", "text": string(b)}}})
+		case "list_timeblocks":
+			if !rc.HasScope("task:read") {
+				writeRPC(map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": "缺少 task:read 读取权限"}}})
+				return
+			}
+			out, err := s.mcpListTimeblocks(r.Context(), rc, args)
+			if err != nil {
+				writeRPC(map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": errs.AsError(err).Message}}})
+				return
+			}
+			b, _ := json.Marshal(out)
 			writeRPC(map[string]any{"content": []map[string]string{{"type": "text", "text": string(b)}}})
 		case "auto_timebox_preview":
 			if !rc.HasScope("task:read") {
@@ -1033,7 +1114,12 @@ func (s *Service) HandleMCP(w http.ResponseWriter, r *http.Request, rc reqctx.Re
 				writeRPC(map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": errs.AsError(err).Message}}})
 				return
 			}
-			b, _ := json.Marshal(map[string]any{"placed": placed, "spills": spills})
+			nowCST := time.Now().In(time.FixedZone("CST", 8*3600))
+			b, _ := json.Marshal(map[string]any{
+				"today":  nowCST.Format("2006-01-02"),
+				"placed": placed,
+				"spills": spills,
+			})
 			writeRPC(map[string]any{"content": []map[string]string{{"type": "text", "text": string(b)}}})
 		default:
 			writeRPC(map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": "unknown tool"}}})
